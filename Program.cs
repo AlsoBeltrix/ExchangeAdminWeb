@@ -230,22 +230,8 @@ try
             client.Timeout = TimeSpan.FromMinutes(2);
         });
 
-    // The vault settings are read here, once, and this one object is what the vault client, the secret-ID resolver and
-    // the pages are all handed: they cannot disagree, and appsettings.json edited while the app runs changes none of
-    // them until it restarts. PlatformCutover: settings that name the Delinea Platform but cannot work stop start-up
-    // here, naming the setting, rather than failing the first request.
-    VaultSettings vaultSettings;
-    try
-    {
-        vaultSettings = VaultSettings.FromConfiguration(builder.Configuration);
-    }
-    catch (InvalidOperationException ex)
-    {
-        Log.Fatal(ex.Message);
-        throw;
-    }
-
-    builder.Services.AddSingleton(vaultSettings);
+    // The vault connection ships with the build in vault-connection.json and is read at the first secret read, never here.
+    builder.Services.AddSingleton<VaultConnectionSettings>();
     builder.Services.AddSingleton<ModuleConfigService>();
     builder.Services.AddSingleton<ModuleCredentialService>();
     builder.Services.AddSingleton<GraphClientFactory>();
@@ -483,13 +469,6 @@ try
         var revalidationAudit = app.Services.GetRequiredService<AuditService>();
         var revalidationLog = app.Services.GetRequiredService<ILogger<MembershipRevalidatingAuthenticationStateProvider>>();
         MembershipRevalidatingAuthenticationStateProvider.ReportIfDisabled(revalidationOptions, revalidationAudit, revalidationLog);
-
-        // One-time repair of the renamed Graph credential key (DelineaSecretId ->
-        // GraphDelineaSecretId): moves any value stranded under the old key for Graph modules so
-        // the config page (which binds only the new key) shows it. Idempotent, catalog-scoped to
-        // Graph modules, non-destructive. See docs/GraphSecretKeyMigration-Plan.md.
-        var moduleConfig = app.Services.GetRequiredService<ModuleConfigService>();
-        moduleConfig.MigrateGraphSecretKeys();
 
         // Bulk job runner startup (docs/BulkJobRunner-Plan.md). A DI singleton is not constructed
         // until first resolved, so this explicit call is required for orphan reconciliation to run:

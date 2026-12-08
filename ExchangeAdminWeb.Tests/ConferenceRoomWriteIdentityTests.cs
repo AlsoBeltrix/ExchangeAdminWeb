@@ -1399,7 +1399,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var delinea = new DelineaService(http, TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, extLog, _h.Trace);
         var protection = new RecordingProtectedPrincipals(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea);
         var servicers = new ProtectedPrincipalServicerService(
             new SectionAccessService(_h.Config, NullLogger<SectionAccessService>.Instance, env, new ModuleCatalog(),
@@ -2222,7 +2222,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
                 break;
             case "a secret ID Delinea returns no credential for":
                 var values = _h.ModuleConfig.GetModuleConfig("ConferenceRooms");
-                values["DelineaSecretId"] = "4242";
+                values[StoredKey.Secret] = "4242";
                 _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", values);
                 break;
             case "an unreadable module configuration":

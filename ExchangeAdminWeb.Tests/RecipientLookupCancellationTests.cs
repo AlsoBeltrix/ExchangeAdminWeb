@@ -54,7 +54,7 @@ public sealed class RecipientLookupCancellationTests : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_vault, disposeHandler: false));
         // kd-88: no credential window - each read's credential fetch is a request the vault is sent, which is where these
         // tests cancel. The window itself is DelineaCredentialWindowTests'.
-        _delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, _extendedLog, _exchange.Trace,
+        _delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, _extendedLog, _exchange.Trace,
             _ => ("fixture-client", "fixture-key"))
         {
             CredentialWindow = TimeSpan.Zero,

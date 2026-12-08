@@ -27,7 +27,7 @@ public sealed class DefenderEndpointDevicesHandOverTests : HandOverPageTests<Pag
     {
         var store = Substitute.For<IConfigStore>();
         store.Read(Arg.Any<Func<SqliteConnection, Dictionary<string, string>>>())
-            .Returns(_ => new Dictionary<string, string> { ["GraphDelineaSecretId"] = "1" });
+            .Returns(_ => new Dictionary<string, string> { [StoredKey.GraphSecret] = "1" });
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(Temp.Path);
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, new ModuleConfigRepository(store), NullLogger<ModuleConfigService>.Instance);

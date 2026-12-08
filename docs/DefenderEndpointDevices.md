@@ -92,7 +92,7 @@ Configured at `/module-config/DefenderEndpointDevices`.
 
 | Field | Label | Required | Default | What it does |
 |---|---|---|---|---|
-| `GraphDelineaSecretId` | Graph App Delinea Secret ID | Yes | none | The numeric Secret Server ID of this module's own secret. Until it is set the module reports itself unconfigured in words and makes no call at all. |
+| `GraphDelineaSecretId` | Graph App Delinea Secret ID | Yes | none | The numeric Delinea secret ID of this module's own secret. Until it is set the module reports itself unconfigured in words and makes no call at all. |
 | `MaxDevices` | Maximum Devices | No | `100000` | Safety ceiling on one run - how many devices this server will hold in memory for one operator. If more devices match the server-side filters than this, the module **refuses** the report rather than returning part of it. An absent, unparseable or non-positive value falls back to 100000. |
 | `IncludeDiscoverySources` | Include Discovery Sources | No | `true` | Whether the advanced hunting query runs. Turn it **off** on a deployment whose registration does not hold `ThreatHunting.Read.All`. Blank means on (the declared default); a present-but-unparseable value reads as **off**, which is the fail-closed direction - off is the value that does not call a permission the registration may not hold. |
 
@@ -103,7 +103,7 @@ permission, so the name is accurate as well as conventional.
 
 ## Required Delinea secret template fields
 
-A Secret Server record **dedicated to this module**, with three fields named exactly:
+A Delinea secret **dedicated to this module**, with three fields named exactly:
 
 | Field name | Contents |
 |---|---|
@@ -115,13 +115,13 @@ A Secret Server record **dedicated to this module**, with three fields named exa
   and no approval workflow**. The module reads it from a background service call with no signed-in
   user, and a noninteractive call cannot complete a checkout.
 - Only the record's numeric **Secret ID** is entered in this repo. The tenant ID, client ID and
-  secret are read from Secret Server at call time. None of them is in `appsettings.json`, defaulted
+  secret are read from Delinea at call time. None of them is in `appsettings.json`, defaulted
   in code, or written into any doc.
 - **Do not point this module at another module's secret.** Per-module credential isolation is a
   Constitution invariant, and nothing in this permission set overlaps an existing module's.
 - The secret is read once per API client construction and never cached in a field, so a rotated
   client secret takes effect on the next load rather than on the next app-pool recycle. The cost is
-  one extra Secret Server round trip per run, because the hunting call builds its own client.
+  one extra Delinea round trip per run, because the hunting call builds its own client.
 
 ## The app registration - what has to be created, and by whom
 
@@ -439,14 +439,14 @@ call on the read path and nothing else.
 | Condition | Behavior |
 |---|---|
 | `GraphDelineaSecretId` unset, or not a positive integer | The page says the module is not configured, in words, **above** the filter card - and returns, so no control that could start a call is rendered. The service throws rather than returning an empty result |
-| The Secret ID does not resolve in Secret Server, or the record is missing or blank in any of the three fields | Error banner naming the Secret ID and what to check. No table |
+| The Secret ID does not resolve in Delinea, or the record is missing or blank in any of the three fields | Error banner naming the Secret ID and what to check. No table |
 | Device list 401 | Named credential failure - check whether the client secret has expired. No table |
 | Device list 403 | Named as **either** a missing `Machine.Read.All` and its consent **or** a wrong token audience, with both hostnames spelled out. Never an empty list |
 | Device list 400 | "This is a FAILED report, not an inventory with no matching devices" |
 | Device list 429, 5xx, timeout, or an unreadable body | Named failure. No table, no export |
 | Device list 404 on the first request | The documented **empty** result: "no devices matched". A 404 later in a chain refuses |
 | The result cannot be proved complete (ceiling, full page with no cursor, the 100-request stop) | Refusal in words. No table, no export button |
-| Hunting query 403, 429, 401, timeout, malformed, the switch off, or a send that never got an answer | The device list stands; the five enrichment columns read `(unavailable)` with the reason named above the table. Never blank, never a page-wide failure. This holds for an **exception** on the hunting side too - a Secret Server read that fails or a refused sign-in greys the columns rather than clearing the page |
+| Hunting query 403, 429, 401, timeout, malformed, the switch off, or a send that never got an answer | The device list stands; the five enrichment columns read `(unavailable)` with the reason named above the table. Never blank, never a page-wide failure. This holds for an **exception** on the hunting side too - a Delinea read that fails or a refused sign-in greys the columns rather than clearing the page |
 | `IncludeDiscoverySources` present but unparseable | Treated as **off** - the value that does not call a permission the registration may not hold. The module config page renders an unparseable Boolean as an unchecked box, so this keeps the switch and the screen in agreement |
 | `MaxDevices` absent, unparseable or non-positive | Falls back to the declared default of 100000 |
 | A continuation link pointing at a different host, or at plain HTTP | Refused **before a token is acquired**. The absolute-URL path exists to follow a link out of a response body, and following an arbitrary host would hand this registration's bearer token to whatever that body named |

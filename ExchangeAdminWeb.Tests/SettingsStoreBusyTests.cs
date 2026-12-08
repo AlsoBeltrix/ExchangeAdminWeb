@@ -26,7 +26,7 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class SettingsStoreBusyTests : IDisposable
 {
     private const string Cfo = "cfo@contoso.com";
-    private const string SecretKey = ProtectedPrincipalService.DirectoryReadSecretConfigKey;
+    private const string SecretKey = StoredKey.DirectoryRead;
     private const string Module = "MailboxPermissions";
     private const string GroupA = "S-1-5-21-1000-2000-3000-4001";
     private const string GroupB = "S-1-5-21-1000-2000-3000-4002";
@@ -272,7 +272,7 @@ public sealed class SettingsStoreBusyTests : IDisposable
     public async Task ModuleConfig_AConfigSaveThatFindsTheStoreBusy_IsRefused_SaysSo_WritesNothing_AndARetrySaves()
     {
         var page = _h.OpenModuleConfig(Module);
-        await _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "4242");
+        await _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "4242");
         var before = _h.StoredModuleConfig(Module);
         var dirty = SettingsPageHarness.Field<AdminPageDirtyState>(page, typeof(ModuleConfigPage), "dirty");
 
@@ -355,7 +355,7 @@ public sealed class SettingsStoreBusyTests : IDisposable
         Assert.Equal("Success", Text(records[0], "result"));
         Assert.Equal("ProtectedPrincipals", Text(records[0], "section"));
         Assert.Equal("Failed", Text(records[1], "result"));
-        Assert.Equal("ProtectedPrincipals:DirectoryReadSecretId", Text(records[1], "section"));
+        Assert.Equal("ProtectedPrincipals:" + StoredKey.DirectoryRead, Text(records[1], "section"));
         Assert.Equal(SettingsSaveAudit.StoreBusy, Text(records[1], "refusedAt"));
         Assert.False(records[1].GetProperty("mutationAttempted").GetBoolean());
         Assert.Equal(Status(page), Text(records[1], "error"));

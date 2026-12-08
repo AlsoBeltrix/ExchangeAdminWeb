@@ -503,11 +503,7 @@ public sealed class SharedPieceTripwireTests
             "a secret-ID setting read out of configuration by hand",
             "ModuleConfigService.GetSecretId(moduleId, key) (Services/ModuleConfigService.cs), the one place a stored secret ID is read",
             homes: ["Services/ModuleConfigService.cs"],
-            allowed:
-            [
-                new("Services/ProtectedPrincipalService.cs", 1,
-                    $"the appsettings fallback of the directory-read secret, kept beside the resolver, which answers the stored value only ({".agents/review/secret-id-readers-survey.md"} section C)"),
-            ]);
+            allowed: []);
     }
 
     [Fact]

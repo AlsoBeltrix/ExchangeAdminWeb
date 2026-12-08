@@ -9,10 +9,9 @@ using NSubstitute;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// PlatformCutover. On an instance that is on the Delinea Platform the secret ID a module needs is its Platform
-/// counterpart, so "is this module configured" looks at the counterpart and a message that tells an administrator which
-/// field to fill in names the counterpart. On an old-vault instance every answer and every message is what it was, pinned
-/// here to the character. The real services over a network that refuses every request.
+/// Each secret has one box, stored under its Platform key. "Is this module configured" looks at that key, and a message
+/// that tells an administrator which field to fill in names the field as Module Config shows it - its label - or the
+/// setting's declared name. The real services over a network that refuses every request.
 /// </summary>
 public sealed class SecretIdFieldNameTests : IDisposable
 {
@@ -21,11 +20,9 @@ public sealed class SecretIdFieldNameTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    private IConfiguration Settings(bool platform) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    private IConfiguration Settings() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["Audit:LogRoot"] = _temp.Path,
-        ["Delinea:SecretServerUrl"] = "https://vault.example.test",
-        ["Delinea:PlatformTokenUrl"] = platform ? "https://platform.example.test/token" : null,
     }).Build();
 
     private IWebHostEnvironment Environment()
@@ -35,9 +32,8 @@ public sealed class SecretIdFieldNameTests : IDisposable
         return env;
     }
 
-    private ModuleConfigService ModuleConfig(bool platform) =>
-        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance,
-            VaultSettings.FromConfiguration(Settings(platform)));
+    private ModuleConfigService ModuleConfig() =>
+        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
 
     private static IHttpClientFactory NoNetwork()
     {
@@ -46,60 +42,55 @@ public sealed class SecretIdFieldNameTests : IDisposable
         return http;
     }
 
-    private DelineaService Vault(bool platform)
+    private DelineaService Vault()
     {
-        var settings = Settings(platform);
+        var settings = Settings();
         var extendedLog = new ExtendedLogService(settings, Environment(), TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var trace = new OperationTraceService(settings, new JsonlLogService(settings, NullLogger<JsonlLogService>.Instance));
-        return new DelineaService(NoNetwork(), settings, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => (null, null));
+        return new DelineaService(NoNetwork(), TestVault.From(settings), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => (null, null));
     }
 
     // ---- the name a message gives a field -----------------------------------------------------------------
 
     [Theory]
-    [InlineData(false, "DelineaSecretId", "DelineaSecretId")]
-    [InlineData(false, "GraphDelineaSecretId", "GraphDelineaSecretId")]
-    [InlineData(false, "Graph App Delinea Secret ID", "Graph App Delinea Secret ID")]
-    [InlineData(false, "AD Delinea Secret ID", "AD Delinea Secret ID")]
-    [InlineData(true, "DelineaSecretId", "PlatformDelineaSecretId")]
-    [InlineData(true, "GraphDelineaSecretId", "PlatformGraphDelineaSecretId")]
-    [InlineData(true, "Graph App Delinea Secret ID", "Graph App Delinea Secret ID (Delinea Platform)")]
-    [InlineData(true, "AD Delinea Secret ID", "AD Delinea Secret ID (Delinea Platform)")]
-    public void AMessageNamesTheFieldThisInstanceReads(bool platform, string name, string expected)
+    [InlineData("DelineaSecretId")]
+    [InlineData("GraphDelineaSecretId")]
+    [InlineData("Graph App Delinea Secret ID")]
+    [InlineData("AD Delinea Secret ID")]
+    public void AMessageNamesTheFieldAsItIsGiven(string name)
     {
-        Assert.Equal(expected, ModuleConfig(platform).SecretIdFieldName(name));
+        Assert.Equal(name, ModuleConfig().SecretIdFieldName(name));
     }
 
-    // The label a message gives is the label Module Config shows for the field, on either kind of instance.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TheLabelAMessageGives_IsTheLabelModuleConfigShows(bool platform)
+    // The label a message gives is the label Module Config shows for the one box.
+    [Fact]
+    public void TheLabelAMessageGives_IsTheLabelModuleConfigShows()
     {
-        var moduleConfig = ModuleConfig(platform);
+        var moduleConfig = ModuleConfig();
+        var seen = 0;
 
         foreach (var module in new ModuleCatalog().GetAll())
         {
-            foreach (var field in module.ConfigFields.Where(f => f.Key is "DelineaSecretId" or "GraphDelineaSecretId"))
+            foreach (var field in module.ConfigFields.Where(f => f.Key is StoredKey.Secret or StoredKey.GraphSecret))
             {
-                var read = module.ConfigFields.Single(f => f.Key == moduleConfig.SecretIdKey(field.Key));
-                Assert.Equal(read.Label, moduleConfig.SecretIdFieldName(field.Label));
-                Assert.Equal(read.Key, moduleConfig.SecretIdFieldName(field.Key));
+                seen++;
+                Assert.Equal(field.Label, moduleConfig.SecretIdFieldName(field.Label));
+                Assert.Equal(field.Key, moduleConfig.SecretIdKey(field.Key["Platform".Length..]));
             }
         }
+
+        Assert.True(seen >= 20, $"only {seen} secret-ID fields were found in the catalog");
     }
 
     // ---- "required fields are not yet configured" ----------------------------------------------------------
 
     [Theory]
-    [InlineData(false, "DelineaSecretId", true)]
-    [InlineData(false, "PlatformDelineaSecretId", false)]
-    [InlineData(true, "DelineaSecretId", false)]
-    [InlineData(true, "PlatformDelineaSecretId", true)]
-    public void AModuleIsConfigured_WhenTheSecretIdThisInstanceReadsIsSet(bool platform, string storedKey, bool configured)
+    [InlineData("DelineaSecretId", false)]
+    [InlineData(StoredKey.Secret, true)]
+    public void AModuleIsConfigured_WhenItsPlatformKeyIsSet(string storedKey, bool configured)
     {
-        var moduleConfig = ModuleConfig(platform);
-        Assert.Contains(new ModuleCatalog().GetById("Comms10k")!.ConfigFields, f => f.Key == "DelineaSecretId" && f.Required);
+        var moduleConfig = ModuleConfig();
+        Assert.Contains(new ModuleCatalog().GetById("Comms10k")!.ConfigFields, f => f.Key == StoredKey.Secret && f.Required);
         Assert.False(moduleConfig.IsModuleConfigured("Comms10k"));
 
         moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { [storedKey] = "31" });
@@ -107,50 +98,45 @@ public sealed class SecretIdFieldNameTests : IDisposable
         Assert.Equal(configured, moduleConfig.IsModuleConfigured("Comms10k"));
     }
 
-    // A required field that is not a secret ID is read under its own key on either kind of instance.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ARequiredFieldThatIsNotASecretId_IsStillItsOwnKey(bool platform)
+    // A required field that is not a secret ID is read under its own key.
+    [Fact]
+    public void ARequiredFieldThatIsNotASecretId_IsStillItsOwnKey()
     {
-        var moduleConfig = ModuleConfig(platform);
+        var moduleConfig = ModuleConfig();
         var catalog = new ModuleCatalog();
-        var module = catalog.GetAll().First(m => m.ConfigFields.Any(f => f.Required && !ModuleCatalog.IsSecretIdField(f)));
-        var values = module.ConfigFields.Where(f => f.Required)
-            .ToDictionary(f => ModuleCatalog.IsSecretIdField(f) ? moduleConfig.SecretIdKey(f.Key) : f.Key, _ => "set");
+        var module = catalog.GetAll().First(m => m.ConfigFields.Any(f => f.Required && !f.Key.StartsWith("Platform", StringComparison.Ordinal)));
+        var values = module.ConfigFields.Where(f => f.Required).ToDictionary(f => f.Key, _ => "set");
 
         moduleConfig.SaveModuleConfig(module.Id, values);
         Assert.True(moduleConfig.IsModuleConfigured(module.Id));
 
-        var other = module.ConfigFields.First(f => f.Required && !ModuleCatalog.IsSecretIdField(f));
+        var other = module.ConfigFields.First(f => f.Required && !f.Key.StartsWith("Platform", StringComparison.Ordinal));
         values.Remove(other.Key);
         values[ModuleCatalog.PlatformSecretIdKey(other.Key)] = "set";
         moduleConfig.SaveModuleConfig(module.Id, values);
         Assert.False(moduleConfig.IsModuleConfigured(module.Id));
     }
 
-    // ---- the messages, on each kind of instance ------------------------------------------------------------
+    // ---- the messages ---------------------------------------------------------------------------------------
 
-    [Theory]
-    [InlineData(false, "DHCP module not configured. Set DelineaSecretId in Module Config.")]
-    [InlineData(true, "DHCP module not configured. Set PlatformDelineaSecretId in Module Config.")]
-    public async Task Dhcp_NamesTheSettingToSet(bool platform, string expected)
+    [Fact]
+    public async Task Dhcp_NamesTheSettingToSet()
     {
-        var moduleConfig = ModuleConfig(platform);
-        moduleConfig.SaveModuleConfig("DhcpAuthorization", new Dictionary<string, string> { [platform ? "DelineaSecretId" : "PlatformDelineaSecretId"] = "31" });
+        const string expected = "DHCP module not configured. Set DelineaSecretId in Module Config.";
+        var moduleConfig = ModuleConfig();
+        moduleConfig.SaveModuleConfig("DhcpAuthorization", new Dictionary<string, string> { ["DelineaSecretId"] = "31" });
         var service = new DhcpAuthorizationService(NullLogger<DhcpAuthorizationService>.Instance,
-            new ModuleCredentialService(moduleConfig, Vault(platform), NullLogger<ModuleCredentialService>.Instance), moduleConfig);
+            new ModuleCredentialService(moduleConfig, Vault(), NullLogger<ModuleCredentialService>.Instance), moduleConfig);
 
         Assert.Equal(expected, (await service.AuthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null)).Message);
         Assert.Equal(expected, (await service.DeauthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null)).Message);
     }
 
-    [Theory]
-    [InlineData(false, "DelineaSecretId")]
-    [InlineData(true, "PlatformDelineaSecretId")]
-    public async Task ModuleCredentials_LogAndRefusalsNameTheSettingToSet(bool platform, string field)
+    [Fact]
+    public async Task ModuleCredentials_LogAndRefusalsNameTheSettingToSet()
     {
-        var credentials = new ModuleCredentialService(ModuleConfig(platform), Vault(platform), new Lines<ModuleCredentialService>(_log));
+        const string field = "DelineaSecretId";
+        var credentials = new ModuleCredentialService(ModuleConfig(), Vault(), new Lines<ModuleCredentialService>(_log));
 
         var lookup = await credentials.LookupCredentialsAsync("GroupManagement", "a test", TestContext.Current.CancellationToken);
 
@@ -165,7 +151,7 @@ public sealed class SecretIdFieldNameTests : IDisposable
             GroupManagementService.CredentialUnavailableRefusal("GroupManagement", ModuleCredentialFailure.ConfigUnreadable, credentials.SecretIdFieldName));
     }
 
-    // With no field named, the shared texts are the old vault's, to the character.
+    // With no field named, the shared texts are pinned to the character.
     [Fact]
     public void WithNoFieldNamed_TheSharedRefusalsAreWhatTheyWere()
     {
@@ -175,19 +161,18 @@ public sealed class SecretIdFieldNameTests : IDisposable
             ConferenceRoomService.DirectoryCredentialRefusal(ModuleCredentialFailure.SecretIdNotSet));
         Assert.Equal("The on-prem AD credential for Conference Rooms could not be read from Delinea: the AD Delinea Secret ID is set, but Delinea returned no credential for it (the application log has its reason)",
             ConferenceRoomService.DirectoryCredentialRefusal(ModuleCredentialFailure.NotReturned));
-        Assert.Equal("On-prem AD credential is not configured for Conference Rooms (set the AD Delinea Secret ID (Delinea Platform) in Module Config)",
-            ConferenceRoomService.DirectoryCredentialRefusal(ModuleCredentialFailure.SecretIdNotSet, ModuleConfig(true).SecretIdFieldName("AD Delinea Secret ID")));
+        Assert.Equal("On-prem AD credential is not configured for Conference Rooms (set the AD Delinea Secret ID in Module Config)",
+            ConferenceRoomService.DirectoryCredentialRefusal(ModuleCredentialFailure.SecretIdNotSet, ModuleConfig().SecretIdFieldName("AD Delinea Secret ID")));
         Assert.Equal("Mod module is not configured. Set Graph App Delinea Secret ID in Module Config.",
             Assert.Throws<InvalidOperationException>(() => new GraphClientLookup(null, GraphClientFailure.SecretIdNotSet, 0).ClientOrThrow("Mod")).Message);
     }
 
-    [Theory]
-    [InlineData(false, "Graph App Delinea Secret ID")]
-    [InlineData(true, "Graph App Delinea Secret ID (Delinea Platform)")]
-    public async Task GraphModules_NameTheFieldToSet(bool platform, string field)
+    [Fact]
+    public async Task GraphModules_NameTheFieldToSet()
     {
-        var moduleConfig = ModuleConfig(platform);
-        var vault = Vault(platform);
+        const string field = "Graph App Delinea Secret ID";
+        var moduleConfig = ModuleConfig();
+        var vault = Vault();
         var factory = new GraphClientFactory(moduleConfig, vault, NoNetwork());
 
         Assert.Equal(field, factory.SecretIdFieldLabel);

@@ -375,12 +375,13 @@ public sealed partial class Comms10kRefusalTests
             {
                 ["Audit:LogRoot"] = _root,
                 ["Delinea:SecretServerUrl"] = "https://credentials.invalid",
+                ["Delinea:PlatformTokenUrl"] = "https://credentials.invalid/identity/api/oauth2/token",
                 ["Delinea:CredentialTarget"] = "Comms-C3-tests-" + Guid.NewGuid().ToString("N"),
             }).Build();
             var env = Substitute.For<IWebHostEnvironment>();
             env.ContentRootPath.Returns(_root);
             var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(_root), NullLogger<ModuleConfigService>.Instance);
-            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { ["DelineaSecretId"] = "1" });
+            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { [StoredKey.Secret] = "1" });
             SectionRepository = new(TestConfigStore.Create(_root));
             SectionRepository.SaveAll(new Dictionary<string, string[]> { ["Comms10k"] = [C5GroupSid] });
             EnablementRepository = TestConfigStore.CreateModuleEnablement(_root);
@@ -408,14 +409,13 @@ public sealed partial class Comms10kRefusalTests
             factory.CreateClient(Arg.Any<string>()).Returns(_http);
             // kd-88: no credential window - each row's credential fetch reaches the handler, where these tests hold it.
             // The window itself is DelineaCredentialWindowTests'.
-            var delinea = new DelineaService(factory, Config, NullLogger<DelineaService>.Instance,
-                new ExtendedLogService(Config, env, TestConfigStore.CreateAppSettings(_root), NullLogger<ExtendedLogService>.Instance), trace)
+            var delinea = new DelineaService(factory, TestVault.From(Config), NullLogger<DelineaService>.Instance,
+                new ExtendedLogService(Config, env, TestConfigStore.CreateAppSettings(_root), NullLogger<ExtendedLogService>.Instance), trace,
+                // Only this dummy stored login reaches the local HTTP handler. No vault or AD is contacted.
+                _ => ("test-api", "test-key"))
             {
                 CredentialWindow = TimeSpan.Zero,
             };
-            // Only these dummy fields reach the local HTTP handler. No vault or AD is contacted.
-            SetField(delinea, "_apiUsername", "test-api");
-            SetField(delinea, "_apiKey", "test-key");
             var credentials = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
             Service = new TestService(moduleConfig, credentials);
         }

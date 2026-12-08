@@ -168,7 +168,7 @@ public sealed class SettingsSaveStoreCheckTests : IDisposable
 
         Assert.Equal(new[] { "user:" + Cfo }, StoredRules());
         AssertOnlyARefusal("ProtectedPrincipals", "EmptyOverNonEmpty", Status(page));
-        Assert.Null(_h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, ProtectedPrincipalService.DirectoryReadSecretConfigKey));
+        Assert.Null(_h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, StoredKey.DirectoryRead));
     }
 
     [Fact]
@@ -205,14 +205,14 @@ public sealed class SettingsSaveStoreCheckTests : IDisposable
 
         // The rules landed and are in effect; the secret did not.
         Assert.Equal(new[] { "user:" + Cfo }, StoredRules());
-        Assert.Null(_h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, ProtectedPrincipalService.DirectoryReadSecretConfigKey));
+        Assert.Null(_h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, StoredKey.DirectoryRead));
 
         var records = _h.AuditEvents();
         Assert.Equal(2, records.Count);
         var rules = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals");
         Assert.Equal("Success", Text(rules, "result"));
         Assert.Equal(new[] { "Users:" + Ceo }, Names(rules, "removed"));
-        var secret = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals:DirectoryReadSecretId");
+        var secret = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals:" + StoredKey.DirectoryRead);
         Assert.Equal("Failed", Text(secret, "result"));
         Assert.False(secret.TryGetProperty("refusedAt", out _));
         Assert.Equal(Status(page), Text(secret, "error"));
@@ -230,13 +230,13 @@ public sealed class SettingsSaveStoreCheckTests : IDisposable
 
         await _h.RunAsync(page, "SaveProtectedPrincipals");
 
-        Assert.Equal("4242", _h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, ProtectedPrincipalService.DirectoryReadSecretConfigKey));
+        Assert.Equal("4242", _h.ModuleConfig.GetValue(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, StoredKey.DirectoryRead));
         var records = _h.AuditEvents();
         Assert.Equal(2, records.Count);
         Assert.All(records, r => Assert.Equal("Success", Text(r, "result")));
         var rules = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals");
         Assert.Equal(new[] { "Patterns:svc-*" }, Names(rules, "added"));
-        var secret = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals:DirectoryReadSecretId");
+        var secret = Assert.Single(records, r => Text(r, "section") == "ProtectedPrincipals:" + StoredKey.DirectoryRead);
         Assert.Equal(new[] { "4242" }, Names(secret, "added"));
     }
 
@@ -310,7 +310,7 @@ public sealed class SettingsSaveStoreCheckTests : IDisposable
     [Fact]
     public async Task ModuleConfig_AConfigPageWhoseLoadFailed_DoesNotOfferSave_AndItsSaveKeepsTheValues()
     {
-        _h.ModuleConfig.SaveModuleConfig(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "77" });
+        _h.ModuleConfig.SaveModuleConfig(Module, new Dictionary<string, string> { [StoredKey.Secret] = "77" });
         _h.ModuleConfigStore.ReadsFail = true;
         var page = _h.OpenModuleConfig(Module);
         _h.ModuleConfigStore.ReadsFail = false;
@@ -319,7 +319,7 @@ public sealed class SettingsSaveStoreCheckTests : IDisposable
 
         Assert.True(SettingsPageHarness.IsButtonDisabled(page, "Save"));
 
-        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "currentConfigState")["DelineaSecretId"] = "4242";
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "currentConfigState")[StoredKey.Secret] = "4242";
         await _h.RunAsync(page, "SaveConfigAsync");
 
         Assert.Equal(before, _h.StoredModuleConfig(Module));

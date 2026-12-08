@@ -73,7 +73,7 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
         // The Secret ID is set; the next read of the configuration fails and every read after it succeeds.
         var store = new FlakyConfigStore(TestConfigStore.Create(_dir.Path));
         var repository = new ModuleConfigRepository(store);
-        repository.SaveModule("NamedLocations", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
+        repository.SaveModule("NamedLocations", new Dictionary<string, string> { [StoredKey.GraphSecret] = "42" });
 
         var page = PageFor();
         SetProperty(page, "LocationService", ServiceOver(repository));

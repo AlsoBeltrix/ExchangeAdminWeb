@@ -65,7 +65,7 @@ public class ADAttributeEditorServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, _env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var operationTrace = new OperationTraceService(config, jsonlLog);
-        var delineaService = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, operationTrace);
+        var delineaService = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, operationTrace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delineaService, Substitute.For<ILogger<ModuleCredentialService>>());
         var protectedPrincipalService = new ProtectedPrincipalService(_env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delineaService, Substitute.For<ILogger<ProtectedPrincipalService>>());
         var audit = new AuditService(jsonlLog, operationTrace);

@@ -21,7 +21,7 @@ public class NamedLocationsService
     /// <summary>Configured, Secret ID not set, or configuration unreadable - from one read, for the page's availability guard.</summary>
     public GraphModuleConfiguration Configuration => _graphClients.Configuration("NamedLocations");
 
-    /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for the page's "not configured" notice.</summary>
+    /// <summary>The label of the secret-ID field, for the page's "not configured" notice.</summary>
     public string SecretIdFieldLabel => _graphClients?.SecretIdFieldLabel ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
 
     public async Task<List<NamedLocation>> GetAllAsync()

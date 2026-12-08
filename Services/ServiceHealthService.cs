@@ -43,7 +43,7 @@ public sealed class ServiceHealthService
 
     public bool IsAvailable => _graphClients?.IsConfigured("ServiceHealth") ?? false;
 
-    /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for the page's "not configured" notice.</summary>
+    /// <summary>The label of the secret-ID field, for the page's "not configured" notice.</summary>
     public string SecretIdFieldLabel => _graphClients?.SecretIdFieldLabel ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
 
     private const string HealthOverviewsEndpoint = "/admin/serviceAnnouncement/healthOverviews";

@@ -57,7 +57,7 @@ public class GroupManagementServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var operationTrace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, operationTrace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, operationTrace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, Substitute.For<ILogger<ModuleCredentialService>>());
         var protectedPrincipals = new ProtectedPrincipalService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delinea, Substitute.For<ILogger<ProtectedPrincipalService>>());
 
@@ -139,7 +139,7 @@ public class GroupManagementServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, Substitute.For<ILogger<ModuleCredentialService>>());
 
         return new GroupManagementService(moduleCredentials, pp, CreateDenyingServicers(config, env),
@@ -175,7 +175,7 @@ public class GroupManagementServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
         return new FallbackOnlyPpService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delinea);
     }
 
@@ -272,7 +272,7 @@ public class GroupManagementServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
         return new RecordingPpService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delinea);
     }
 
@@ -292,7 +292,7 @@ public class GroupManagementServiceTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, Substitute.For<ILogger<ModuleCredentialService>>());
         return new ScriptedResolverService(moduleCredentials, pp, CreateDenyingServicers(config, env));
     }

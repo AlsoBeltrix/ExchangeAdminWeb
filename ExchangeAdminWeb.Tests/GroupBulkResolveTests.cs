@@ -131,7 +131,7 @@ public class GroupBulkResolveTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);
         var jsonlLog = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
         var pp = new ProtectedPrincipalService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delinea, NullLogger<ProtectedPrincipalService>.Instance);
 

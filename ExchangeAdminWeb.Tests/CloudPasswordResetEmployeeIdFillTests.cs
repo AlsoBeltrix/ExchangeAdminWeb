@@ -986,7 +986,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
     public async Task A_blank_account_or_number_sends_nothing(string objectId, string employeeId)
     {
         using var harness = new CloudPasswordResetHarness(new StandInForest(),
-            new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
+            new Dictionary<string, string> { [StoredKey.GraphSecret] = "42" });
 
         var result = await harness.Service.SetEmployeeIdAsync(objectId, employeeId, harness.Allowing());
 

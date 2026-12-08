@@ -17,7 +17,7 @@ public class Comms10kTargetPinTests
         Assert.Equal(ApprovedGuid, Comms10kService.TargetGroupGuid);
         var module = new ModuleCatalog().GetById("Comms10k");
         Assert.NotNull(module);
-        Assert.Equal(["DelineaSecretId", "PlatformDelineaSecretId"], module.ConfigFields.Select(f => f.Key)); // PlatformCutover: the second goes after the cutover
+        Assert.Equal([StoredKey.Secret], module.ConfigFields.Select(f => f.Key));
 
         var service = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "Comms10kService.cs"));
         Assert.DoesNotContain("TargetGroupName", service, StringComparison.Ordinal);

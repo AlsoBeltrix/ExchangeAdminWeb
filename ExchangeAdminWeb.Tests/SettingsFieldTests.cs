@@ -21,7 +21,7 @@ public sealed class SettingsFieldTests : IDisposable
 {
     private const string AppId = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
     private const string Cfo = "cfo@contoso.com";
-    private const string SecretKey = ProtectedPrincipalService.DirectoryReadSecretConfigKey;
+    private const string SecretKey = StoredKey.DirectoryRead;
     private const string ProtectedSection = "Protected Principals";
 
     private readonly SettingsPageHarness _h = new();

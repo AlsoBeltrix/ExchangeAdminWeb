@@ -165,7 +165,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);
         var jsonlLog = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
 
         var sectionAccess = new SectionAccessService(config, NullLogger<SectionAccessService>.Instance, env, catalog, new SectionAccessRepository(store));
         // Seed section access so ConferenceRooms allows the fixture's group.

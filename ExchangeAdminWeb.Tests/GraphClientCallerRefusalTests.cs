@@ -25,7 +25,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllAsync());
 
-        Assert.Equal("Graph API credentials incomplete in Secret Server.", refusal.Message);
+        Assert.Equal("Graph API credentials incomplete in Delinea.", refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
 
@@ -38,7 +38,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetStatusAsync());
 
         Assert.Equal(
-            "Cannot retrieve Service Health Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            "Cannot retrieve Service Health Graph app secret 42 from Delinea. Verify this is the correct Secret ID and that the configured vault client can view it.",
             refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
@@ -52,7 +52,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetUserMethodsAsync("someone@contoso.test"));
 
         Assert.Equal(
-            "Cannot retrieve MFA Reset Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            "Cannot retrieve MFA Reset Graph app secret 42 from Delinea. Verify this is the correct Secret ID and that the configured vault client can view it.",
             refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
@@ -134,9 +134,9 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         Assert.Equal(cause switch
         {
             "no secret id" => $"{name} module is not configured. Set Graph App Delinea Secret ID in Module Config.",
-            "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Delinea. Verify this is the correct Secret ID and that the configured vault client can view it.",
             "unreadable" => Unreadable(name),
-            _ => "Graph API credentials incomplete in Secret Server.",
+            _ => "Graph API credentials incomplete in Delinea.",
         }, refusal.Message);
         Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.ToString(), StringComparison.Ordinal);
         Assert.All(mfaLog.Lines, line => Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, line, StringComparison.Ordinal));
@@ -227,10 +227,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         // The module's AD secret is in order, so the disable reaches the Graph credential step - and, without a Graph
         // client, goes on to the directory, which this test closes off: nothing is ever sent to Graph.
         const int adSecret = 7;
-        var settings = new Dictionary<string, string> { ["DelineaSecretId"] = adSecret.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        var settings = new Dictionary<string, string> { [StoredKey.Secret] = adSecret.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         if (secretIncomplete)
         {
-            settings["GraphDelineaSecretId"] = "42";
+            settings[StoredKey.GraphSecret] = "42";
             _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
             _h.Network.Secrets[42].Remove("Application ID");
         }

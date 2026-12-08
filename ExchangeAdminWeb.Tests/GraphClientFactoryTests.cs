@@ -157,10 +157,10 @@ public sealed class GraphClientFactoryTests : IDisposable
             "Named Locations module is not configured. Set Graph App Delinea Secret ID in Module Config.",
             Assert.Throws<InvalidOperationException>(() => notSet.ClientOrThrow("Named Locations")).Message);
         Assert.Equal(
-            "Cannot retrieve Named Locations Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            "Cannot retrieve Named Locations Graph app secret 42 from Delinea. Verify this is the correct Secret ID and that the configured vault client can view it.",
             Assert.Throws<InvalidOperationException>(() => notReturned.ClientOrThrow("Named Locations")).Message);
         var message = Assert.Throws<InvalidOperationException>(() => incomplete.ClientOrThrow("Named Locations")).Message;
-        Assert.Equal("Graph API credentials incomplete in Secret Server.", message);
+        Assert.Equal("Graph API credentials incomplete in Delinea.", message);
         Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, message, StringComparison.Ordinal);
     }
 }
@@ -200,7 +200,7 @@ internal sealed class GraphVaultHarness : IDisposable
 
         // With no bootstrap credential the Secret Server client returns nothing for every secret before it sends a
         // request, and every refusal here would pass for the wrong reason.
-        Delinea = new DelineaService(Http, Config, Substitute.For<ILogger<DelineaService>>(),
+        Delinea = new DelineaService(Http, TestVault.From(Config), Substitute.For<ILogger<DelineaService>>(),
             extendedLog, Trace, _ => ("api-user", "api-key"));
 
         Factory = new GraphClientFactory(ModuleConfig, Delinea, Http);
@@ -226,12 +226,12 @@ internal sealed class GraphVaultHarness : IDisposable
 
     public GraphClientFactory Factory { get; }
 
-    /// <summary>Stores a module's GraphDelineaSecretId as given; null stores the module with no such setting.</summary>
+    /// <summary>Stores a module's Graph secret ID as given, under its Platform key; null stores the module with no such setting.</summary>
     public void SetGraphSecretId(string moduleId, string? stored)
     {
         var values = new Dictionary<string, string>();
         if (stored != null)
-            values["GraphDelineaSecretId"] = stored;
+            values[StoredKey.GraphSecret] = stored;
         ModuleConfig.SaveModuleConfig(moduleId, values);
     }
 
@@ -282,7 +282,7 @@ internal sealed class GraphVaultHarness : IDisposable
             if (path.EndsWith("/oauth2/token", StringComparison.Ordinal))
                 return Json("""{"access_token":"vault-token","expires_in":3600}""");
 
-            const string secrets = "/api/v1/secrets/";
+            const string secrets = "/api/v2/secrets/";
             var at = path.IndexOf(secrets, StringComparison.Ordinal);
             if (at >= 0)
             {

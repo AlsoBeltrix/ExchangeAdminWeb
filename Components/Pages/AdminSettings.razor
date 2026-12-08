@@ -18,6 +18,8 @@
 @inject ADDirectorySearchService ADSearch
 @inject IActivityProgress Progress
 @inject DirectoryObjectVerifier Verifier
+@inject VaultConnectionSettings ConnectionFile
+@inject DelineaService Vault
 
 <PageTitle>Admin Settings</PageTitle>
 
@@ -45,6 +47,10 @@
         <span class="adm-ver"><ModuleVersion /></span>
         <span class="adm-sub">Per-module access and configuration live on each module's own page.</span>
     </div>
+
+    @* Read-only, above every pane: drawn from what the process already holds, so drawing it reads no file and no stored
+       login and asks the vault nothing. *@
+    <p class="adm-vault text-muted mb-2" title="@VaultStatus.Tip"><small>@VaultStatus.Of(ConnectionFile, Vault)</small></p>
 
     <div class="adm-tabs">
         <button class="@TabClass(SecModules)" @onclick="() => tab = SecModules">
@@ -366,10 +372,6 @@
                     else
                     {
                         <small class="text-muted">Read-only AD credential for group and OU checks; without it Mailbox Permissions and Calendar Permissions refuse every grant while Prevent Self-Grant is on, and every on-premises change for an account or group (not one for a well-known principal, a calendar's Default or Anonymous entry, or a removal by SID).</small>
-                        @if (ppSecretFallbackId is { } fallbackId)
-                        {
-                            <small class="text-muted d-block">@SecretFallbackText(fallbackId)</small>
-                        }
                     }
                 </div>
                 <div class="col-md-4">
@@ -389,13 +391,6 @@
                         <small class="text-muted">@GraphSecretHelpText</small>
                     }
                 </div>
-                @if (ModuleConfigSvc.UsesPlatformVault)
-                {
-                    @* PlatformCutover *@
-                    <div class="col-md-4">
-                        <small class="text-muted">@PlatformSecretNote</small>
-                    </div>
-                }
             </div>
         </div>
 
@@ -766,24 +761,12 @@
 
     // Known Failure Class 5: what the field is for, what it needs, and what an empty one does.
     private const string GraphSecretHelpText =
-        "Secret Server secret (Tenant ID, Application ID, Client Secret) of an Entra app holding User.Read.All and "
+        "Delinea secret (Tenant ID, Application ID, Client Secret) of an Entra app holding User.Read.All and "
         + "Group.Read.All; while it is empty, every protection-checked change to a synced mailbox or to an Entra user is refused.";
-
-    // PlatformCutover
-    private const string PlatformSecretNote =
-        "This instance is on the Delinea Platform, so these two IDs are its Platform ones, kept apart from the Secret Server IDs an instance on the old vault uses.";
 
     private string SecretUnreadableText =>
         "The directory-read credential's setting could not be read, so it is not shown and cannot be changed here. "
         + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
-
-    // aud-a26n. The appsettings fallback the lookups use while the database holds no usable Secret ID, shown beside the
-    // field; null when the database's own value applies, or there is no fallback.
-    private int? ppSecretFallbackId;
-
-    private string SecretFallbackText(int fallbackId) =>
-        (string.IsNullOrWhiteSpace(ppDirectoryReadSecretIdBaseline) ? "Not set in the database" : "The value in the database is not a usable Secret ID")
-        + $"; the configured fallback applies: Secret ID {fallbackId} (Security:ProtectedPrincipalDirectoryReadSecretId in appsettings.json).";
 
     // Surfaced next to the add controls, not through statusMessage: a refused Add must not
     // overwrite an unrelated save result.
@@ -1066,17 +1049,14 @@
     /// Its own step, and first: the id lives in the ProtectedPrincipals module config, not with the rules, so it
     /// is shown - or shown as unreadable - whether or not the rules load.
     ///
-    /// The field holds what the database holds - empty when cleared - never the appsettings fallback in its place
-    /// (aud-a26n): showing the fallback's id made a clear look as though it had not taken, and the save compares
-    /// this value with the row under its lock, so it has to be the stored one. The caption says when the fallback
-    /// applies.
+    /// The field holds what the database holds - empty when cleared: the save compares this value with the row under
+    /// its lock, so it has to be the stored one.
     /// </remarks>
     private void LoadDirectoryReadSecret()
     {
         ppSecretUnreadable = !ProtectedPrincipalService.TryGetDirectoryReadSecret(out var secret);
         ppDirectoryReadSecretId = secret.Stored;
         ppDirectoryReadSecretIdBaseline = ppDirectoryReadSecretId;
-        ppSecretFallbackId = secret.FallbackInEffect;
         // The same module's row: unreadable for one is unreadable for both, and both fields are then disabled.
         if (!ProtectedPrincipalService.TryGetGraphDirectoryReadSecret(out var graphSecret))
             ppSecretUnreadable = true;
@@ -1802,7 +1782,7 @@
             // that takes an ID is where a pasted password lands, and the refusal is recorded.
             if (secretChanged && secretId.Length > 0 && !ProtectedPrincipalService.IsSecretId(secretId))
             {
-                statusMessage = "Refusing to save: the Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Secret Server - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
+                statusMessage = "Refusing to save: the Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Delinea - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
                 statusIsError = true;
                 Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                 return;
@@ -1831,7 +1811,7 @@
             var graphSecretChanged = SecretIdDelta(submittedGraphSecretId, ppGraphReadSecretIdBaseline) > 0;
             if (graphSecretChanged && graphSecretId.Length > 0 && !ProtectedPrincipalService.IsSecretId(graphSecretId))
             {
-                statusMessage = "Refusing to save: the Graph Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Secret Server - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
+                statusMessage = "Refusing to save: the Graph Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Delinea - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
                 statusIsError = true;
                 Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                 return;
@@ -2003,6 +1983,8 @@
                 var (graphFailure, _) = await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip, performedBy, authority, savedBefore);
                 if (graphFailure is not null)
                     secretFailure = secretFailure is null ? graphFailure : secretFailure + " " + graphFailure;
+                else if (secretFailure is not null)
+                    secretFailure += " The Graph Directory Read Credential (Delinea Secret ID) was saved.";
             }
             RecountProtected();
             if (secretFailure is null)
@@ -2030,8 +2012,7 @@
         finally { saving = false; }
     }
 
-    // The section the secret's audit rows carry: the module and the key that is written. PlatformCutover: on a Platform
-    // instance that key is the Platform counterpart; after the cutover this is a constant again.
+    // The section the secret's audit rows carry: the module and the key that is written, its Platform key.
     private string SecretSection =>
         $"{ProtectedPrincipalService.ProtectedPrincipalsModuleKey}:{ProtectedPrincipalService.DirectoryReadSecretKey}";
 
@@ -2097,7 +2078,6 @@
             ppDirectoryReadSecretIdBaseline = stored;
             if (string.Equals(ppDirectoryReadSecretId.Trim(), secretId, StringComparison.Ordinal))
                 ppDirectoryReadSecretId = stored;
-            ppSecretFallbackId = ProtectedPrincipalService.DescribeDirectoryReadSecret(stored).FallbackInEffect;
             return (null, false);
         }
         catch (Exception secretEx)
@@ -2119,7 +2099,7 @@
             ? [value.Trim()]
             : [];
 
-    // PlatformCutover: as SecretSection - the key that is written.
+    // As SecretSection: the key that is written.
     private string GraphSecretSection =>
         $"{ProtectedPrincipalService.ProtectedPrincipalsModuleKey}:{ProtectedPrincipalService.GraphDirectoryReadSecretKey}";
 

@@ -36,7 +36,7 @@ public sealed class ProtectedPrincipalExclusionsReadTests : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new NoNetwork()));
         _extendedLog = new ExtendedLogService(
             _h.Config, _h.Env, TestConfigStore.CreateAppSettings(Root), NullLogger<ExtendedLogService>.Instance);
-        _delinea = new DelineaService(http, _h.Config, NullLogger<DelineaService>.Instance, _extendedLog, _h.Trace);
+        _delinea = new DelineaService(http, TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, _extendedLog, _h.Trace);
     }
 
     public void Dispose()

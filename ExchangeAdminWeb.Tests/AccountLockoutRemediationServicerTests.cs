@@ -343,7 +343,7 @@ public sealed class AccountLockoutRemediationServicerTests : IDisposable
         var trace = new OperationTraceService(config, jsonlLog);
         var audit = new AuditService(jsonlLog, trace);
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
 
         var authorization = Substitute.For<IAuthorizationService>();

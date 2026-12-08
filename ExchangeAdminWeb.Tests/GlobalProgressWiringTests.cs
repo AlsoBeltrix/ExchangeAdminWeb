@@ -56,7 +56,7 @@ public class GlobalProgressWiringTests
                  {
                      "ModuleEnablementService", "SectionAccessService", "TicketValidationService", "SqliteConfigStore",
                      "DirectoryObjectVerifier", "BulkJobRepository", "BulkJobProcessorRegistry", "ModuleCatalog",
-                     "VaultSettings",
+                     "VaultConnectionSettings",
                  })
         {
             Assert.Contains(sentinel, (IEnumerable<string>)declarations.Keys);

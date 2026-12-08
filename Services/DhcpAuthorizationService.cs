@@ -18,7 +18,7 @@ public class DhcpAuthorizationService
 
     private int? GetSecretId() => _moduleConfig.GetSecretId("DhcpAuthorization", "DelineaSecretId");
 
-    // PlatformCutover: the setting named is the one this instance reads.
+    // The setting named is the one the module's secret ID is read from.
     private string NotConfigured => $"DHCP module not configured. Set {_moduleConfig.SecretIdFieldName("DelineaSecretId")} in Module Config.";
 
     public async Task<List<DhcpServerEntry>> GetAuthorizedServersAsync()

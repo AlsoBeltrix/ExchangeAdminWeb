@@ -51,8 +51,7 @@ internal sealed class SettingsPageHarness : IDisposable
     /// Run with the content root before any service is built - where a test puts a legacy config file
     /// the services' imports read as they are constructed (aud-a26h).
     /// </param>
-    /// <param name="platform">PlatformCutover: build the instance as one that is on the Delinea Platform.</param>
-    public SettingsPageHarness(Action<string>? beforeServices = null, bool platform = false)
+    public SettingsPageHarness(Action<string>? beforeServices = null)
     {
         Directory.CreateDirectory(_root);
         beforeServices?.Invoke(_root);
@@ -65,7 +64,6 @@ internal sealed class SettingsPageHarness : IDisposable
             ["Audit:LogRoot"] = _root,
             ["Audit:RotationPeriod"] = "daily",
             ["Delinea:SecretServerUrl"] = "https://credentials.invalid",
-            ["Delinea:PlatformTokenUrl"] = platform ? "https://platform.invalid/token" : null,
         }).Build();
 
         Env = Substitute.For<IWebHostEnvironment>();
@@ -74,8 +72,7 @@ internal sealed class SettingsPageHarness : IDisposable
         Catalog = new ModuleCatalog();
         ModuleConfigStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ModuleConfig = new ModuleConfigService(
-            Catalog, Env, new ModuleConfigRepository(ModuleConfigStore), NullLogger<ModuleConfigService>.Instance,
-            VaultSettings.FromConfiguration(Config));
+            Catalog, Env, new ModuleConfigRepository(ModuleConfigStore), NullLogger<ModuleConfigService>.Instance);
         EnablementStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         Enablement = new ModuleEnablementService(
             Catalog, Env, ModuleConfig, new ModuleEnablementRepository(EnablementStore), Config,
@@ -95,8 +92,20 @@ internal sealed class SettingsPageHarness : IDisposable
         ExtendedLog = new ExtendedLogService(
             Config, Env, new AppSettingRepository(LogLevelStore), NullLogger<ExtendedLogService>.Instance);
         var http = Substitute.For<IHttpClientFactory>();
-        http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new NoNetwork()));
-        Delinea = new DelineaService(http, Config, NullLogger<DelineaService>.Instance, ExtendedLog, Trace);
+        http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new NoNetwork(this)));
+        // The vault client as the application builds it - over the connection file in the content root, which holds none
+        // unless a test writes one - with each read of that file and of the stored login counted. No login is stored.
+        VaultConnection = new VaultConnectionSettings(() =>
+        {
+            Interlocked.Increment(ref _connectionFileReads);
+            return Path.Combine(_root, VaultConnectionSettings.FileName);
+        });
+        Delinea = new DelineaService(http, VaultConnection.Read, NullLogger<DelineaService>.Instance, ExtendedLog, Trace,
+            _ =>
+            {
+                Interlocked.Increment(ref _storedLoginReads);
+                return (null, null);
+            });
         ProtectedStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         AllowlistStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ProtectedPrincipals = new ProtectedPrincipalService(
@@ -199,6 +208,23 @@ internal sealed class SettingsPageHarness : IDisposable
     public AttributeEditorHarness.SwitchableStore LogLevelStore { get; }
     public ExtendedLogService ExtendedLog { get; }
     public DelineaService Delinea { get; }
+
+    /// <summary>The connection file's settings the vault client and Admin Settings share.</summary>
+    public VaultConnectionSettings VaultConnection { get; }
+
+    private int _connectionFileReads;
+    private int _storedLoginReads;
+    private int _requestsSent;
+
+    /// <summary>How many times the connection file was asked for.</summary>
+    public int ConnectionFileReads => Volatile.Read(ref _connectionFileReads);
+
+    /// <summary>How many times the stored login was read.</summary>
+    public int StoredLoginReads => Volatile.Read(ref _storedLoginReads);
+
+    /// <summary>How many requests any client of this harness tried to send.</summary>
+    public int RequestsSent => Volatile.Read(ref _requestsSent);
+
     public AttributeEditorHarness.SwitchableStore ProtectedStore { get; }
 
     /// <summary>The attribute allowlist's store, for <see cref="CreateAttributeEditor"/>'s service (aud-a41).</summary>
@@ -338,6 +364,8 @@ internal sealed class SettingsPageHarness : IDisposable
             ["ModuleConfigSvc"] = ModuleConfig,
             ["Progress"] = Progress,
             ["Revocation"] = Revocation,
+            ["ConnectionFile"] = VaultConnection,
+            ["Vault"] = Delinea,
             // docs/DirectoryObjectVerify-Plan.md: the Verify engine over this harness's protection service, which has no
             // directory-read credential, so a press here verifies nothing and every entry is "could not verify".
             ["Verifier"] = new DirectoryObjectVerifier(
@@ -830,10 +858,13 @@ internal sealed class SettingsPageHarness : IDisposable
         protected override void HandleException(Exception exception) => throw exception;
     }
 
-    private sealed class NoNetwork : HttpMessageHandler
+    private sealed class NoNetwork(SettingsPageHarness harness) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref harness._requestsSent);
             throw new InvalidOperationException("this harness has no network");
+        }
     }
 }
 #pragma warning restore BL0005, BL0006

@@ -143,7 +143,7 @@ public sealed class RiskyUsersTicketPresenceTests : IDisposable
         var extendedLog = new ExtendedLogService(
             _config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var delinea = new DelineaService(
-            http, _config, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"));
+            http, TestVault.From(_config), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"));
         var sectionAccess = new SectionAccessService(
             _config, NullLogger<SectionAccessService>.Instance, env, catalog,
             new SectionAccessRepository(TestConfigStore.Create(_temp.Path)));

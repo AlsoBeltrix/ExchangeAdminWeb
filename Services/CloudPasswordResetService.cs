@@ -329,7 +329,7 @@ public class CloudPasswordResetService
             if (fields == null)
             {
                 // No secret detail in the message: the Constitution forbids logging PAM responses.
-                _logger.LogError("CloudPasswordReset could not read its Graph secret from Secret Server");
+                _logger.LogError("CloudPasswordReset could not read its Graph secret from Delinea");
                 return null;
             }
 

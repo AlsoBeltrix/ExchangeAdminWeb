@@ -422,7 +422,7 @@
                 @if (module.ConfigFields.Any(f => f.Key.Contains("DelineaSecretId")))
                 {
                     <div class="alert alert-secondary py-2 mb-3">
-                        <small><strong>Delinea Secret Server:</strong> Enter the Secret ID for this module's credentials. For Graph modules, use the "ADI - Azure App Registration" template (fields: Tenant ID, Application ID, Client Secret). For AD modules, use a template with Username, Password, and Domain fields.</small>
+                        <small><strong>Delinea Platform:</strong> enter the ID of the secret that holds this module's credentials. A Graph secret needs Tenant ID, Application ID and Client Secret; an AD secret needs Username, Password and Domain. The vault connection ships with the application (README, Delinea Platform).</small>
                     </div>
                 }
                 @* docs/DirectoryObjectVerify-Plan.md C.1, C.3 (slice V4): one Verify for the pane's settings that hold a directory

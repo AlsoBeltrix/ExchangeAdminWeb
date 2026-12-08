@@ -3947,8 +3947,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // category, and points to the application log, where DelineaService (every null return of its secret lookup) or the
     // credential service (an unreadable module config) has written the precise reason; no secret or response body is in
     // either clause.
-    // PlatformCutover: secretIdField is the field's label as this instance's Module Config shows the one it reads; on the
-    // old vault it is "AD Delinea Secret ID" and each clause is what it was.
+    // secretIdField is the field's label as Module Config shows it.
     internal static string DirectoryCredentialRefusal(ModuleCredentialFailure failure, string secretIdField = "AD Delinea Secret ID") => failure switch
     {
         ModuleCredentialFailure.NotReturned =>

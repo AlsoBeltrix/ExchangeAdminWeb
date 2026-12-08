@@ -259,8 +259,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     {
         _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = "7",
-            ["GraphDelineaSecretId"] = "42",
+            [StoredKey.Secret] = "7",
+            [StoredKey.GraphSecret] = "42",
             ["NotifySecurityTeam"] = SecurityTeam,
         });
         _h.Network.Secrets[7] = new Dictionary<string, string>
@@ -669,8 +669,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     private void ConfigureTheLockdownOu() =>
         _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = "7",
-            ["GraphDelineaSecretId"] = "42",
+            [StoredKey.Secret] = "7",
+            [StoredKey.GraphSecret] = "42",
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
@@ -684,8 +684,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         _email.AdminRecipients.Returns([shared, adminOnly]);
         _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = "7",
-            ["GraphDelineaSecretId"] = "42",
+            [StoredKey.Secret] = "7",
+            [StoredKey.GraphSecret] = "42",
             ["NotifySecurityTeam"] = shared,
         });
         _dispatchByAddress[adminOnly] = new NotificationDispatch(1, 0, "smtp refused");
@@ -4408,8 +4408,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         {
             _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
             {
-                ["DelineaSecretId"] = "7",
-                ["GraphDelineaSecretId"] = "42",
+                [StoredKey.Secret] = "7",
+                [StoredKey.GraphSecret] = "42",
             });
         }
 

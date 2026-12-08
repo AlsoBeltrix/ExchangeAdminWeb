@@ -28,7 +28,7 @@ internal sealed class ModuleConfigPageHarness : IDisposable
     public ModuleConfigService ModuleConfig { get; }
 
     /// <summary>Sets <paramref name="moduleId"/>'s Secret ID under <paramref name="secretIdKey"/>.</summary>
-    public void Configure(string moduleId, string secretIdKey = "GraphDelineaSecretId") =>
+    public void Configure(string moduleId, string secretIdKey = StoredKey.GraphSecret) =>
         ModuleConfig.SaveModuleConfig(moduleId, new Dictionary<string, string> { [secretIdKey] = "42" });
 
     /// <summary>The real Graph client factory over <see cref="ModuleConfig"/>; no client is ever made from it here.</summary>

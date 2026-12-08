@@ -337,7 +337,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_dir),
             Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
         var protectedPrincipals = new ProtectedPrincipalService(env, config, moduleConfig,
             TestConfigStore.CreateProtectedPrincipal(_dir), delinea, Substitute.For<ILogger<ProtectedPrincipalService>>());
         var servicers = new ProtectedPrincipalServicerService(

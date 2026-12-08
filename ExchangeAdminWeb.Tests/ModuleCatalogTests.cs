@@ -18,6 +18,49 @@ public class ModuleCatalogTests
         Assert.Equal(31, _catalog.GetAll().Count); // 31 modules (30 operational + 1 config-only)
     }
 
+    // A field whose key ends in SecretId is a secret ID, and every one is re-keyed: a descriptor that declared another
+    // such name would be stored under one key and read under another, so it fails here instead.
+    [Fact]
+    public void EveryFieldWhoseKeyEndsInSecretId_IsOneTheCatalogReKeys()
+    {
+        var declared = (IEnumerable<AdminModuleDescriptor>)typeof(ModuleCatalog)
+            .GetMethod("RegisterAll", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        var seen = 0;
+
+        foreach (var field in declared.SelectMany(m => m.ConfigFields.Select(f => (Module: m.Id, Field: f))))
+        {
+            if (!field.Field.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            seen++;
+            Assert.True(ModuleCatalog.IsSecretIdField(field.Field),
+                $"{field.Module}.{field.Field.Key} ends in SecretId but is not a field the catalog stores under its Platform key");
+        }
+
+        Assert.All(_catalog.GetAll().SelectMany(m => m.ConfigFields).Where(f => f.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase)),
+            field => Assert.StartsWith("Platform", field.Key, StringComparison.Ordinal));
+        Assert.True(seen >= 20, $"only {seen} secret-ID fields were declared");
+    }
+
+    // A secret-ID box shows its field's help as its placeholder and under it: the help reads as words, with no word run
+    // into the next ("Delinea secret IDfor", "Delinea secretcontaining", "Delinea secret(Tenant").
+    [Fact]
+    public void EverySecretIdFieldsHelp_ReadsAsWords_WithNoWordRunIntoTheNext()
+    {
+        var glued = new Regex(@"\bsecret(?=[A-Za-z(])|\bID(?=[a-rt-z(A-Z])");
+        var fields = _catalog.GetAll()
+            .SelectMany(m => m.ConfigFields.Select(f => (Module: m.Id, Field: f)))
+            .Where(x => x.Field.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Assert.True(fields.Count >= 20, $"only {fields.Count} secret-ID fields were found");
+        Assert.All(fields, x =>
+        {
+            Assert.StartsWith("Delinea secret", x.Field.Description, StringComparison.Ordinal);
+            Assert.False(glued.IsMatch(x.Field.Description), $"{x.Module}.{x.Field.Key}: \"{x.Field.Description}\" runs a word into the next");
+        });
+    }
+
     [Fact]
     public void Catalog_HasRiskyUsersModule()
     {
@@ -146,8 +189,8 @@ public class ModuleCatalogTests
     public void Catalog_ServiceHealth_DeclaresGraphSecretConfigField()
     {
         var module = _catalog.GetById("ServiceHealth")!;
-        var field = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
-        Assert.Equal("GraphDelineaSecretId", field.Key);
+        var field = Assert.Single(module.ConfigFields);
+        Assert.Equal(StoredKey.GraphSecret, field.Key);
     }
 
     [Fact]
@@ -192,9 +235,9 @@ public class ModuleCatalogTests
         // time by DefenderEndpointDeviceService.ClampMaxDevices, so renaming it here silently
         // reverts every deployment to the built-in ceiling.
         var module = _catalog.GetById("DefenderEndpointDevices")!;
-        Assert.Equal(3, module.ConfigFields.Count(f => !f.Key.StartsWith("Platform", StringComparison.Ordinal))); // PlatformCutover: the filter goes after the cutover
+        Assert.Equal(3, module.ConfigFields.Count);
 
-        var secret = module.ConfigFields.Single(f => f.Key == "GraphDelineaSecretId");
+        var secret = module.ConfigFields.Single(f => f.Key == StoredKey.GraphSecret);
         Assert.True(secret.Required);
 
         var maxDevices = module.ConfigFields.Single(f => f.Key == DefenderEndpointDeviceService.MaxDevicesConfigKey);
@@ -251,9 +294,9 @@ public class ModuleCatalogTests
         // is pinned against the constant the service reads at run time, so renaming one and not
         // the other would leave the page permanently reporting the cloud half as not checked.
         var module = _catalog.GetById("TrueLastLogon")!;
-        var secret = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
+        var secret = Assert.Single(module.ConfigFields);
 
-        Assert.Equal(CloudSignInService.SecretIdConfigKey, secret.Key);
+        Assert.Equal(ModuleCatalog.PlatformSecretIdKey(CloudSignInService.SecretIdConfigKey), secret.Key);
         Assert.True(secret.Required);
 
         // AuditLog.Read.All exists nowhere else in this app, so an existing registration is
@@ -391,7 +434,7 @@ public class ModuleCatalogTests
         }
 
         // The two that do belong there - the Graph credential and the search cap - are untouched.
-        Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
+        Assert.Contains(module.ConfigFields, f => f.Key == StoredKey.GraphSecret);
         Assert.Contains(module.ConfigFields, f => f.Key == "SearchResultLimit");
     }
 

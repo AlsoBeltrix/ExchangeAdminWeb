@@ -137,13 +137,13 @@ public sealed class SettingsNoOpAndUnreadableSecretTests : IDisposable
     private void SeedSecret(string value) =>
         new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(
             ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = value });
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = value });
 
     private string? StoredSecret()
     {
         Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
             .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var values));
-        return values.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+        return values.GetValueOrDefault(StoredKey.DirectoryRead);
     }
 
     private List<string> StoredRules() =>

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Management.Automation.Runspaces;
 using System.Net;
-using System.Reflection;
 using System.Text.Json;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
@@ -209,12 +208,13 @@ public sealed class Comms10kInterruptionTests
             {
                 ["Audit:LogRoot"] = _temp.Path,
                 ["Delinea:SecretServerUrl"] = "https://credentials.invalid",
+                ["Delinea:PlatformTokenUrl"] = "https://credentials.invalid/identity/api/oauth2/token",
                 ["Delinea:CredentialTarget"] = "Comms-C11-tests-" + Guid.NewGuid().ToString("N"),
             }).Build();
             var env = Substitute.For<IWebHostEnvironment>();
             env.ContentRootPath.Returns(_temp.Path);
             var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
-            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { ["DelineaSecretId"] = "1" });
+            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { [StoredKey.Secret] = "1" });
             var sectionsRepository = new SectionAccessRepository(TestConfigStore.Create(_temp.Path));
             sectionsRepository.SaveAll(new Dictionary<string, string[]> { ["Comms10k"] = ["S-1-5-21-100-200-300-4444"] });
             var enablementRepository = TestConfigStore.CreateModuleEnablement(_temp.Path);
@@ -235,10 +235,9 @@ public sealed class Comms10kInterruptionTests
             _http = new HttpClient(new CredentialHandler());
             var clientFactory = Substitute.For<IHttpClientFactory>();
             clientFactory.CreateClient(Arg.Any<string>()).Returns(_http);
-            var delinea = new DelineaService(clientFactory, config, NullLogger<DelineaService>.Instance,
-                new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance), trace);
-            typeof(DelineaService).GetField("_apiUsername", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(delinea, "test-api");
-            typeof(DelineaService).GetField("_apiKey", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(delinea, "test-key");
+            var delinea = new DelineaService(clientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance,
+                new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance), trace,
+                _ => ("test-api", "test-key"));
             var credentials = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
             Directory = new LocalDirectory(mode);
             Service = new TestService(ServiceLog, moduleConfig, credentials, Directory);

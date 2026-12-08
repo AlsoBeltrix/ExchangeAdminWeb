@@ -63,7 +63,7 @@ public sealed class ModuleCredentialLookupTests : IDisposable
             _ => null,
         };
         if (secretId is not null)
-            moduleConfig.SaveModuleConfig(Module, new Dictionary<string, string> { ["DelineaSecretId"] = secretId });
+            moduleConfig.SaveModuleConfig(Module, new Dictionary<string, string> { [StoredKey.Secret] = secretId });
         var logger = new CapturingLogger();
         using var offline = new OfflineCredentials(_dir, config, moduleConfig, logger);
 
@@ -146,7 +146,7 @@ public sealed class ModuleCredentialLookupTests : IDisposable
     public async Task TheLookup_ReadsTheConfigurationOnce_SoAStoreFailingAfterOneReadCannotMakeAConfiguredModuleLookUnset()
     {
         var store = TestConfigStore.Create(_dir);
-        new ModuleConfigRepository(store).UpdateModule(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "4242" });
+        new ModuleConfigRepository(store).UpdateModule(Module, new Dictionary<string, string> { [StoredKey.Secret] = "4242" });
         var answersOnce = new AnswersOnlySoManyReadsStore(store);
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), Environment(_dir), new ModuleConfigRepository(answersOnce),
             NullLogger<ModuleConfigService>.Instance);
@@ -264,7 +264,7 @@ internal sealed class OfflineCredentials : IDisposable
         var trace = new OperationTraceService(config, new JsonlLogService(config, NullLogger<JsonlLogService>.Instance));
         var clients = Substitute.For<IHttpClientFactory>();
         clients.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_handler, disposeHandler: false));
-        var delinea = new DelineaService(clients, config, NullLogger<DelineaService>.Instance, _extendedLog, trace,
+        var delinea = new DelineaService(clients, TestVault.From(config), NullLogger<DelineaService>.Instance, _extendedLog, trace,
             _ => (null, null));
         Service = new ModuleCredentialService(moduleConfig, delinea, logger ?? NullLogger<ModuleCredentialService>.Instance);
     }

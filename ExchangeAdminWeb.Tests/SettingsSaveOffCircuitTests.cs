@@ -102,7 +102,7 @@ public sealed class SettingsSaveOffCircuitTests : IDisposable
     {
         Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
             .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var values), "the secret is unreadable");
-        return values.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+        return values.GetValueOrDefault(StoredKey.DirectoryRead);
     }
 
     private async Task AddPattern(AdminSettingsPage page, string pattern)
@@ -181,7 +181,7 @@ public sealed class SettingsSaveOffCircuitTests : IDisposable
     {
         new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(
             ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = "777" });
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = "777" });
         var page = _h.OpenAdminSettings();
         await _h.RunAsync(page, "SetPpDirectoryReadSecretId", "4242");
 
@@ -300,7 +300,7 @@ public sealed class SettingsSaveOffCircuitTests : IDisposable
                 {
                     var p = _h.OpenModuleConfig(Module);
                     Set(p, typeof(ModuleConfigPage), "tab", "Configuration");
-                    await _h.RunAsync(p, "SetConfigValue", "DelineaSecretId", "4242");
+                    await _h.RunAsync(p, "SetConfigValue", StoredKey.Secret, "4242");
                     press = () => _h.RunAsync(p, "SaveCurrentTabAsync");
                     Status = () => Field<string?>(p, typeof(ModuleConfigPage), "statusMessage") ?? "";
                     IsError = () => Field<bool>(p, typeof(ModuleConfigPage), "statusIsError");
@@ -390,11 +390,11 @@ public sealed class SettingsSaveOffCircuitTests : IDisposable
     public async Task ModuleConfig_AConfigSave_LeavesTheCircuitFree_AndAValueTypedMeanwhileStaysUnsaved()
     {
         var page = _h.OpenModuleConfig(Module);
-        await _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "4242");
+        await _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "4242");
 
         await EditWhileTheWriteIsHeld(_h.ModuleConfigStore,
             () => _h.RunAsync(page, "SaveConfigAsync"),
-            () => _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "5555"));
+            () => _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "5555"));
 
         var stored = _h.StoredModuleConfig(Module);
         Assert.Contains("4242", stored, StringComparison.Ordinal);
@@ -481,7 +481,7 @@ public sealed class SettingsSaveOffCircuitTests : IDisposable
         // left the save's bookkeeping on the other module's state.
         var page = _h.OpenModuleConfig(Module);
         Set(page, typeof(ModuleConfigPage), "tab", "Configuration");
-        await _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "4242");
+        await _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "4242");
         var other = TogglableModules().First(id => id != Module);
         Task? loading = null;
 

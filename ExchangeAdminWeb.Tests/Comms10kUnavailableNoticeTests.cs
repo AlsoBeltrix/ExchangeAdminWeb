@@ -44,7 +44,7 @@ public sealed class Comms10kUnavailableNoticeTests : IDisposable
     [Fact]
     public void Configured_renders_the_page()
     {
-        _h.Configure("Comms10k", "DelineaSecretId");
+        _h.Configure("Comms10k", StoredKey.Secret);
 
         var shown = _h.Render(PageFor(), "comms-10k");
 

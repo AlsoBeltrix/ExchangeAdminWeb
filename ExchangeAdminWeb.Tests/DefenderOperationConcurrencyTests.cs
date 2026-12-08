@@ -222,7 +222,7 @@ public sealed class DefenderOperationConcurrencyTests
             };
             var store = Substitute.For<IConfigStore>();
             store.Read(Arg.Any<Func<SqliteConnection, Dictionary<string, string>>>())
-                .Returns(_ => new Dictionary<string, string> { ["GraphDelineaSecretId"] = "1" });
+                .Returns(_ => new Dictionary<string, string> { [StoredKey.GraphSecret] = "1" });
             var env = Substitute.For<IWebHostEnvironment>();
             env.ContentRootPath.Returns(root);
             var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, new ModuleConfigRepository(store), NullLogger<ModuleConfigService>.Instance);

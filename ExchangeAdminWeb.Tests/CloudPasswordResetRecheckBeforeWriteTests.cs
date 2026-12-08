@@ -330,7 +330,7 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         // between the accepted write and the render.
         using var run = new CloudPasswordResetPageRun(
             new StandInForest(DomainA, DomainB),
-            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn) { ["GraphDelineaSecretId"] = "4242" })
+            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn) { [StoredKey.GraphSecret] = "4242" })
         {
             CanSeePasswords = true,
         };

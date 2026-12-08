@@ -93,7 +93,7 @@ public sealed class DelegationReportCalendarFailureTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extendedLog = new ExtendedLogService(config, environment,
             TestConfigStore.CreateAppSettings(_directory), Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, config,
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config),
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
         return new DelegationReportService(pool, delinea,

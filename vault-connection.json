@@ -1,0 +1,5 @@
+{
+  "TokenUrl": "https://analog.delinea.app/identity/api/oauth2/token/xpmplatform",
+  "VaultUrl": "https://analog.secretservercloud.com",
+  "CredentialTarget": "Delinea_Platform_Client"
+}

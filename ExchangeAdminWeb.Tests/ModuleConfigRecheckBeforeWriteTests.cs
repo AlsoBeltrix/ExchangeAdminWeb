@@ -23,7 +23,7 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
 {
     private const string Module = "MailboxPermissions";
-    private const string ConfigKey = "DelineaSecretId";
+    private const string ConfigKey = StoredKey.Secret;
     private const string NewGroup = "S-1-5-21-1000-2000-3000-4001";
     private const string ConfigDenied = "You are not authorized to configure this module.";
     private const string StatusDenied = "Only global admins can change module status.";

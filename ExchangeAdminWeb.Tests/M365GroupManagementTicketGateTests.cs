@@ -78,7 +78,7 @@ public sealed class M365GroupManagementTicketGateTests : IDisposable
         var trace = new OperationTraceService(_config, log);
         var extendedLog = new ExtendedLogService(
             _config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, _config, NullLogger<DelineaService>.Instance, extendedLog, trace);
+        var delinea = new DelineaService(http, TestVault.From(_config), NullLogger<DelineaService>.Instance, extendedLog, trace);
         var protectedPrincipals = new ProtectedPrincipalService(
             env, _config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path), delinea,
             NullLogger<ProtectedPrincipalService>.Instance);

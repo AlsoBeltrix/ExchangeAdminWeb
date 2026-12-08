@@ -23,7 +23,7 @@ public sealed class NamedLocationsHandOverTests : HandOverPageTests<Page>
     private NamedLocationsService ConfiguredService()
     {
         var repository = new ModuleConfigRepository(TestConfigStore.Create(Temp.Path));
-        repository.SaveModule("NamedLocations", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
+        repository.SaveModule("NamedLocations", new Dictionary<string, string> { [StoredKey.GraphSecret] = "42" });
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(Temp.Path);
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, repository, NullLogger<ModuleConfigService>.Instance);

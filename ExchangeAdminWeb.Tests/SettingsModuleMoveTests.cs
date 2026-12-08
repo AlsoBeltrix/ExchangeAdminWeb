@@ -411,7 +411,7 @@ public sealed class SettingsModuleMoveTests : IDisposable
                 _h.GroupDirectory.Answer = SettingsPageHarness.StandInDirectory.Group;
                 return new(page, First, _h.SectionStore, alias, _h.StoredSectionAccess, "Section access saved.");
             default:
-                await _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "4242");
+                await _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "4242");
                 return new(page, First, _h.ModuleConfigStore, $"ModuleConfig:{First}", () => _h.StoredModuleConfig(First), "Configuration saved.");
         }
     }
@@ -721,7 +721,7 @@ public sealed class SettingsModuleMoveTests : IDisposable
         switch (tab)
         {
             case "Configuration":
-                await _h.RunAsync(page, "SetConfigValue", "DelineaSecretId", "4242");
+                await _h.RunAsync(page, "SetConfigValue", StoredKey.Secret, "4242");
                 break;
             case "Module Status":
                 await _h.RunAsync(page, "ToggleModuleEnabled", !Field<bool>(page, "moduleEnabled"));

@@ -12,7 +12,7 @@ public sealed class ModuleCatalog
 
     public ModuleCatalog()
     {
-        var modules = RegisterAll().Select(WithPlatformSecretIds).ToList(); // PlatformCutover
+        var modules = RegisterAll().Select(WithPlatformSecretIdKeys).ToList();
         Validate(modules);
 
         _modules = modules;
@@ -29,39 +29,29 @@ public sealed class ModuleCatalog
     }
 
     /// <summary>
-    /// PlatformCutover: the key a secret-ID setting's Delinea Platform counterpart is stored under - the setting's own key
-    /// with "Platform" in front (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting.
+    /// The key a secret-ID setting is stored under: the setting's declared key with "Platform" in front
+    /// (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting. The declared key itself is
+    /// never read or written: an older build of the application, on the same database, reads it.
     /// </summary>
     public static string PlatformSecretIdKey(string key) => "Platform" + key;
 
-    /// <summary>PlatformCutover: what the label of a secret-ID field's Platform counterpart adds to the field's own label.</summary>
-    public const string PlatformLabelSuffix = " (Delinea Platform)";
-
-    // PlatformCutover: beside each module secret-ID field, its optional Delinea Platform counterpart. Added here, once,
-    // for every module, so that removing it after the cutover is removing this method and its one call.
-    private static AdminModuleDescriptor WithPlatformSecretIds(AdminModuleDescriptor module)
+    // Each module secret-ID field is stored under its Platform key: the field keeps its label, help and Required, and
+    // only its key changes. Descriptors go on declaring the plain key.
+    private static AdminModuleDescriptor WithPlatformSecretIdKeys(AdminModuleDescriptor module)
     {
         if (!module.ConfigFields.Any(IsSecretIdField))
             return module;
 
-        var fields = new List<ModuleConfigField>();
-        foreach (var field in module.ConfigFields)
+        return module with
         {
-            fields.Add(field);
-            if (IsSecretIdField(field))
-            {
-                fields.Add(new ModuleConfigField(
-                    PlatformSecretIdKey(field.Key),
-                    field.Label + PlatformLabelSuffix,
-                    "Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.",
-                    Required: false));
-            }
-        }
-
-        return module with { ConfigFields = fields };
+            ConfigFields = module.ConfigFields
+                .Select(field => IsSecretIdField(field) ? field with { Key = PlatformSecretIdKey(field.Key) } : field)
+                .ToList(),
+        };
     }
 
-    internal static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
+    /// <summary>Whether a field, as a descriptor declares it, holds a secret ID.</summary>
+    internal static bool IsSecretIdField(ModuleConfigField field) =>
         field.Key is "DelineaSecretId" or "GraphDelineaSecretId";
 
     public IReadOnlyList<AdminModuleDescriptor> GetAll() => _modules;
@@ -218,7 +208,7 @@ public sealed class ModuleCatalog
                 "Open the module, look up a mailbox, and grant or revoke Full Access and Send As on it, whether it lives in Exchange Online or on the on-premises Exchange servers, including both halves of Send As on a synced mailbox.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used for on-premises mailboxes and for the on-premises half of Send As on a synced cloud mailbox", Required: false),
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID of the on-prem Exchange credential, used for on-premises mailboxes and for the on-premises half of Send As on a synced cloud mailbox", Required: false),
                 new("PreventSelfGrant", "Prevent Self-Grant", "Block users from granting permissions to themselves - applies to all permission operations but a grant to a calendar's built-in Default or Anonymous entry", Required: false, DefaultValue: "true", FieldType: ConfigFieldType.Boolean)
             ]
         },
@@ -240,7 +230,7 @@ public sealed class ModuleCatalog
                 "Open the module and set or remove calendar sharing permissions on a mailbox, whether it lives in Exchange Online or on the on-premises Exchange servers.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by calendar permission operations", Required: false)
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID for the on-prem Exchange credential used by calendar permission operations", Required: false)
             ]
         },
         new()
@@ -273,7 +263,7 @@ public sealed class ModuleCatalog
                 new("CloudTargetDeliveryDomain", "Cloud Target Domain", "e.g. contoso.mail.onmicrosoft.com"),
                 new("OnPremTargetDeliveryDomain", "On-Prem Target Domain", "e.g. contoso.com"),
                 new("OnPremTargetDatabases", "On-Prem Target Databases", "Comma-separated target mailbox databases; each move-back batch spreads its mailboxes across all of them."),
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by migration eligibility checks", Required: false),
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID for the on-prem Exchange credential used by migration eligibility checks", Required: false),
                 new("CloudQuotaGB", "Cloud Quota (GB)", "Max size for cloud migration, applied to the primary mailbox and the archive separately (their combined size is not checked).", DefaultValue: "99"),
                 new("ExcludedADGroups", "Excluded AD Groups", "Comma-separated groups whose direct members are excluded from cloud migration, each as Get-ADGroup -Identity takes it (sAMAccountName, SID or objectGUID - not a distinguished name).", Required: false,
                     FieldType: ConfigFieldType.AdGroup, ListSeparator: ',')
@@ -296,7 +286,7 @@ public sealed class ModuleCatalog
                 "DelegationReport",
                 "Open the module and read who holds Full Access, Send As and calendar rights on any mailbox; read-only, nothing is changed."),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used to read the on-premises Send As entries of a mailbox that has an on-premises account", Required: false)
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID of the on-prem Exchange credential, used to read the on-premises Send As entries of a mailbox that has an on-premises account", Required: false)
             ]
         },
         new()
@@ -325,7 +315,7 @@ public sealed class ModuleCatalog
                     RequiredByJobs: true)
             ],
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by message tracking", Required: false)
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID for the on-prem Exchange credential used by message tracking", Required: false)
             ]
         },
         new()
@@ -345,7 +335,7 @@ public sealed class ModuleCatalog
                 "RecipientLookup",
                 "Open the module and read mailbox details such as size, quotas, archive state and recipient type; read-only."),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by recipient lookup", Required: false)
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID for the on-prem Exchange credential used by recipient lookup", Required: false)
             ]
         },
         new()
@@ -366,7 +356,7 @@ public sealed class ModuleCatalog
                 "Open the module and read or change any mailbox's automatic reply state, schedule and reply text, whether the mailbox lives in Exchange Online or on the on-premises Exchange servers.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential used to read and set auto-replies on on-premises mailboxes; until it is set, an on-premises mailbox is refused.", Required: false)
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Delinea secret ID of the on-prem Exchange credential used to read and set auto-replies on on-premises mailboxes; until it is set, an on-premises mailbox is refused.", Required: false)
             ]
         },
         new()
@@ -414,7 +404,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem AD Delinea Secret ID", "Secret Server ID for the AD credential used by group membership operations", Required: false)
+                new("DelineaSecretId", "On-Prem AD Delinea Secret ID", "Delinea secret ID for the AD credential used by group membership operations", Required: false)
             ]
         },
         new()
@@ -434,7 +424,7 @@ public sealed class ModuleCatalog
                 "Open the module and create, rename, delete Microsoft 365 groups and change their members and owners through Graph; deleting a group is the destructive action here.",
                 FailClosed: true),
             ConfigFields = [
-                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Secret Server secret with fields: Tenant ID, Application ID, Client Secret (requires Group.ReadWrite.All, and User.Read.All to resolve a typed UPN or address - a guest's address or an alias, by mail or proxy address - to its object id)")
+                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Delinea secret with fields: Tenant ID, Application ID, Client Secret (requires Group.ReadWrite.All, and User.Read.All to resolve a typed UPN or address - a guest's address or an alias, by mail or proxy address - to its object id)")
             ]
         },
         new()
@@ -454,7 +444,7 @@ public sealed class ModuleCatalog
                 "Open the module and replace the entire membership of the company-wide broadcast distribution list from an uploaded CSV; anyone absent from the file is removed.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the AD credential used by Comms-10k operations")
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the AD credential used by Comms-10k operations")
             ]
         },
         new()
@@ -474,7 +464,7 @@ public sealed class ModuleCatalog
                 "Open the module and add or remove members on only those on-premises Active Directory groups the signed-in operator already owns or has directory write rights to.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem AD Delinea Secret ID", "Secret Server ID for the AD credential used to read group ownership/ACLs and write membership")
+                new("DelineaSecretId", "On-Prem AD Delinea Secret ID", "Delinea secret ID for the AD credential used to read group ownership/ACLs and write membership")
             ]
         },
         new()
@@ -494,7 +484,7 @@ public sealed class ModuleCatalog
                 "Open the module and clear a user's registered multi-factor authentication methods, which locks them out of sign-in until they re-register.",
                 FailClosed: true),
             ConfigFields = [
-                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields")
+                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Delinea secret containing Tenant ID, Application ID, and Client Secret fields")
             ]
         },
         new()
@@ -519,7 +509,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields"),
+                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Delinea secret containing Tenant ID, Application ID, and Client Secret fields"),
                 new("ValidateTickets", "Validate ServiceNow tickets", "On: a ticket must validate through ServiceNow before a reset runs; off: any non-blank ticket is accepted.", Required: false, DefaultValue: "false", FieldType: ConfigFieldType.Boolean),
                 // docs/CloudPasswordResetEmployeeId-Plan.md 4.3. Off by default; the endings have no default, because they
                 // are a fact about one deployment and this repo names none (Architectural Invariant 7). The keys are
@@ -550,7 +540,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the AD credential used to read lockout events, query computer sessions, and log off target sessions"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the AD credential used to read lockout events, query computer sessions, and log off target sessions"),
                 new("DefaultThrottleLimit", "Default Throttle Limit", "Default WinRM fan-out throttle limit. Valid range: 1-256.", Required: false, DefaultValue: "32"),
                 new("MaxSweepTargets", "Maximum Sweep Targets", "Maximum computers allowed in a scoped sweep; 0 for no module limit.", Required: false, DefaultValue: "10000")
             ]
@@ -573,7 +563,7 @@ public sealed class ModuleCatalog
                 "Open the module and change room metadata, room lists, booking policies, calendar permissions and room-type templates, which decides who may book each room.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the on-premises account that writes a synced room's AD attributes (City/State/Country, room type tag, room-list membership) and, through on-premises Exchange, its mail tip"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the on-premises account that writes a synced room's AD attributes (City/State/Country, room type tag, room-list membership) and, through on-premises Exchange, its mail tip"),
                 new("DefaultArbiterGroup", "Default Arbiter Group", "Default group with editor permissions on room calendars (e.g. room-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ExecConfCoordinatorsGroup", "Exec Conf Coordinators Group", "Group for executive conference coordinators (e.g. exec-coordinators@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ConfExecAdminsGroup", "Conf Exec Admins Group", "Executive conference admins group (e.g. exec-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
@@ -606,7 +596,7 @@ public sealed class ModuleCatalog
                 "Open the module and create, edit or delete the Conditional Access named locations - the IP ranges and countries tenant sign-in policies are evaluated against.",
                 FailClosed: true),
             ConfigFields = [
-                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields (requires Policy.ReadWrite.ConditionalAccess)")
+                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Delinea secret containing Tenant ID, Application ID, and Client Secret fields (requires Policy.ReadWrite.ConditionalAccess)")
             ]
         },
         new()
@@ -627,8 +617,8 @@ public sealed class ModuleCatalog
                 FailClosed: true),
             GranularPermissions = [],
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the AD credential with account disable and password reset permissions"),
-                new("GraphDelineaSecretId", "Graph Delinea Secret ID", "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the AD credential with account disable and password reset permissions"),
+                new("GraphDelineaSecretId", "Graph Delinea Secret ID", "Delinea secret containing Tenant ID, Application ID, and Client Secret fields"),
                 new("NotifySecurityTeam", "Security Team Email", "Email address(es) for immediate notification on disable actions, comma- or semicolon-separated. The administrators (Email:AdminNotificationEmail) are notified as well; blank notifies the administrators only"),
                 // Optional on purpose. Required: true would flip IsModuleConfigured to false for
                 // every existing install (Services/ModuleConfigService.cs). Blank means the
@@ -665,7 +655,7 @@ public sealed class ModuleCatalog
             GranularPermissions = [],
             ConfigFields = [
                 new("GraphDelineaSecretId", "Graph App Delinea Secret ID",
-                    "Secret Server secret (Tenant ID, Application ID, Client Secret) of an app holding both AuditLog.Read.All and User.Read.All (User.ReadBasic.All is not enough); unset, the cloud half reports itself not checked.")
+                    "Delinea secret (Tenant ID, Application ID, Client Secret) of an app holding both AuditLog.Read.All and User.Read.All (User.ReadBasic.All is not enough); unset, the cloud half reports itself not checked.")
             ]
         },
         new()
@@ -690,7 +680,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Secret Server secret (Tenant ID, Application ID, Client Secret) of an app holding IdentityRiskyUser.Read.All, plus IdentityRiskyUser.ReadWrite.All for remediation; needs Microsoft Entra ID P2."),
+                new("GraphDelineaSecretId", "Graph App Delinea Secret ID", "Delinea secret (Tenant ID, Application ID, Client Secret) of an app holding IdentityRiskyUser.Read.All, plus IdentityRiskyUser.ReadWrite.All for remediation; needs Microsoft Entra ID P2."),
                 new("MaxTotalRows", "Maximum Total Rows", "Most risky users one query fetches across all pages (default 10000); past it, the list shows what it got and says it is partial.", Required: false, DefaultValue: "10000")
             ]
         },
@@ -698,7 +688,7 @@ public sealed class ModuleCatalog
         {
             Id = "DhcpAuthorization",
             DisplayName = "DHCP Authorization",
-            Description = "Authorize and deauthorize DHCP servers in Active Directory, with Enterprise Admin credentials from Secret Server.",
+            Description = "Authorize and deauthorize DHCP servers in Active Directory, with Enterprise Admin credentials from Delinea.",
             Route = "dhcp-authorization",
             IconCss = "bi bi-gear-fill-nav-menu",
             Category = ModuleCategories.Infrastructure,
@@ -711,7 +701,7 @@ public sealed class ModuleCatalog
                 "Open the module and authorize or deauthorize DHCP servers in Active Directory; deauthorizing a live server stops it issuing address leases.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "Enterprise Admin Delinea Secret ID", "Secret Server ID for the Enterprise Admin credential used for DHCP operations")
+                new("DelineaSecretId", "Enterprise Admin Delinea Secret ID", "Delinea secret ID for the Enterprise Admin credential used for DHCP operations")
             ]
         },
         new()
@@ -742,7 +732,7 @@ public sealed class ModuleCatalog
                 new(
                     "DelineaSecretId",
                     "AD Reader Delinea Secret ID",
-                    "Secret Server secret for the AD account allowed to read msFVE-RecoveryPassword; needed only for the live AD fallback.",
+                    "Delinea secret for the AD account allowed to read msFVE-RecoveryPassword; needed only for the live AD fallback.",
                     Required: false),
                 new(
                     "ActiveDirectorySearchBase",
@@ -793,7 +783,7 @@ public sealed class ModuleCatalog
             GranularPermissions = [],
             ConfigFields = [
                 new("GraphDelineaSecretId", "Graph App Delinea Secret ID",
-                    "Secret Server secret (Tenant ID, Application ID, Client Secret) of an app holding both Machine.Read.All on WindowsDefenderATP and ThreatHunting.Read.All on Microsoft Graph."),
+                    "Delinea secret (Tenant ID, Application ID, Client Secret) of an app holding both Machine.Read.All on WindowsDefenderATP and ThreatHunting.Read.All on Microsoft Graph."),
                 new("MaxDevices", "Maximum Devices",
                     "Most devices one run holds (default 100000); past it the report is refused rather than returned partial, so raise it or narrow the filters.",
                     Required: false, DefaultValue: "100000"),
@@ -835,7 +825,7 @@ public sealed class ModuleCatalog
             ],
             ConfigFields = [
                 new("GraphDelineaSecretId", "Graph App Delinea Secret ID",
-                    "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields"),
+                    "Delinea secret containing Tenant ID, Application ID, and Client Secret fields"),
                 new("SearchResultLimit", "Search Result Limit",
                     "Devices returned per search. Defaults to 50, capped at 500.",
                     Required: false, DefaultValue: "50")
@@ -870,7 +860,7 @@ public sealed class ModuleCatalog
             GranularPermissions = [],
             ConfigFields = [
                 new("GraphDelineaSecretId", "Graph App Delinea Secret ID",
-                    "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields (the app registration needs ServiceHealth.Read.All)")
+                    "Delinea secret containing Tenant ID, Application ID, and Client Secret fields (the app registration needs ServiceHealth.Read.All)")
             ]
         },
         new()
@@ -891,7 +881,7 @@ public sealed class ModuleCatalog
                 FailClosed: true),
             GranularPermissions = [],
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the AD credential used to write extensionAttribute11"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the AD credential used to write extensionAttribute11"),
                 new("AllowedLicenseTypes", "Allowed License Types", "Comma-separated valid license values", Required: false, DefaultValue: "E5,EOP2+SOP2,F3,F3+EOP1")
             ]
         },
@@ -923,7 +913,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the AD credential used by attribute read/write operations"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Delinea secret ID for the AD credential used by attribute read/write operations"),
                 new("DefaultSearchBase", "Allowed Search Bases", "Optional semicolon-separated OU DNs that limit which users can be edited (e.g. OU=Users,DC=ad,DC=contoso,DC=com;OU=Contractors,DC=ad,DC=contoso,DC=com)", Required: false,
                     FieldType: ConfigFieldType.SearchBase, ListSeparator: ';')
             ]

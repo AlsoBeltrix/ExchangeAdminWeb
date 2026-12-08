@@ -203,7 +203,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         const int Replacement = 43;
         var service = Build(cloudTrustees: []);
         service.WhileWaitingForTheSlot = () => _moduleConfig!.SaveModuleConfig(DelegationReportService.ModuleId,
-            new Dictionary<string, string> { ["DelineaSecretId"] = Replacement.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            new Dictionary<string, string> { [StoredKey.Secret] = Replacement.ToString(System.Globalization.CultureInfo.InvariantCulture) });
 
         var result = await service.GetMailboxDelegationAsync(Mailbox);
 
@@ -627,11 +627,11 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         var moduleConfig = new ModuleConfigService(catalog, environment, new ModuleConfigRepository(store), NullLogger<ModuleConfigService>.Instance);
         moduleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = MailboxPermissionsSecret.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            [StoredKey.Secret] = MailboxPermissionsSecret.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
         _moduleConfig = moduleConfig;
         moduleConfig.SaveModuleConfig(DelegationReportService.ModuleId, ownSecret is { } id
-            ? new Dictionary<string, string> { ["DelineaSecretId"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) }
+            ? new Dictionary<string, string> { [StoredKey.Secret] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) }
             : []);
         var enablement = new ModuleEnablementService(catalog, environment, moduleConfig, new ModuleEnablementRepository(store), config,
             NullLogger<ModuleEnablementService>.Instance);
@@ -681,7 +681,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_vault, disposeHandler: false));
         var extendedLog = new ExtendedLogService(config, environment, new AppSettingRepository(store), NullLogger<ExtendedLogService>.Instance);
         _logs.Add(extendedLog);
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"))
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"))
         {
             CredentialWindow = TimeSpan.Zero,
         };

@@ -43,7 +43,7 @@ internal sealed class CloudPasswordResetHarness : IDisposable
         {
             var withSecret = new Dictionary<string, string>(moduleConfig ?? new Dictionary<string, string>())
             {
-                ["GraphDelineaSecretId"] = "4242",
+                [StoredKey.GraphSecret] = "4242",
             };
             moduleConfig = withSecret;
         }
@@ -76,7 +76,7 @@ internal sealed class CloudPasswordResetHarness : IDisposable
         var trace = new OperationTraceService(settings, jsonl);
         var extendedLog = new ExtendedLogService(
             settings, env, TestConfigStore.CreateAppSettings(_dir.Path), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(httpClientFactory, settings, NullLogger<DelineaService>.Instance, extendedLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(settings), NullLogger<DelineaService>.Instance, extendedLog, trace);
 
         Service = new CloudPasswordResetService(
             Log, ModuleConfig, delinea, httpClientFactory, forest.Service(), Tickets, new PasswordGenerator())

@@ -642,7 +642,7 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var delinea = new DelineaService(http, TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, extLog, _h.Trace);
         var check = new RoomResolvingCheck(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea, synced);
         var exchange = synced ? RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked) : ExchangeKnowsACloudOnlyRoom();
         return new ConferenceRoomBinder(exchange, check, NullLogger<ConferenceRoomBinder>.Instance);

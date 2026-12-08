@@ -531,7 +531,7 @@ public sealed class ProtectedGroupWriteTargetTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);
         var jsonlLog = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
         return (config, env, moduleConfig, delinea);
     }
 
@@ -613,7 +613,7 @@ public sealed class ProtectedGroupWriteTargetTests : IDisposable
             var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(dir), NullLogger<ExtendedLogService>.Instance);
             var jsonlLog = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
             var trace = new OperationTraceService(config, jsonlLog);
-            var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog, trace);
+            var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
             return (env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(dir), delinea);
         }
 

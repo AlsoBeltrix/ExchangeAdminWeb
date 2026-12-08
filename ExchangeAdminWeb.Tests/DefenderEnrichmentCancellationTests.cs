@@ -40,7 +40,7 @@ public class DefenderEnrichmentCancellationTests
                 graph++;
                 return D7.Json("{\"results\":[]}");
             }
-            var isAuth = request.RequestUri.AbsolutePath == "/oauth2/token";
+            var isAuth = request.RequestUri.AbsolutePath.EndsWith("/oauth2/token", StringComparison.Ordinal);
             var call = isAuth ? ++auth : ++secret;
             var target = isAuth
                 ? phase == "refresh-auth" && call == 2 || phase == "retry-auth" && call == 3 || phase == "auth-body" && call == 2
@@ -175,7 +175,7 @@ public class DefenderEnrichmentCancellationTests
         var detail = $"requests=[{string.Join(", ", sent)}]; error={error?.GetType().Name ?? "null"}";
 
         Assert.False(
-            sent.Any(path => path is "/second" or "/api/v1/secrets/2"),
+            sent.Any(path => path is "/second" or "/api/v2/secrets/2"),
             "A canceled waiter sent its request anyway. " + detail);
         Assert.True(sent.Length == 2, "Unexpected request count. " + detail);
         Assert.True(error is OperationCanceledException,
@@ -226,12 +226,12 @@ public class DefenderEnrichmentCancellationTests
                 ["OperationTrace:Enabled"] = "false"
             }).Build();
             var repository = TestConfigStore.CreateModuleConfig(_temp.Path);
-            repository.SaveModule("DefenderEndpointDevices", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "1" });
+            repository.SaveModule("DefenderEndpointDevices", new Dictionary<string, string> { [StoredKey.GraphSecret] = "1" });
             Config = new ModuleConfigService(new ModuleCatalog(), environment, repository, NullLogger<ModuleConfigService>.Instance);
             HttpFactory.CreateClient(Arg.Any<string>()).Returns(http);
             _extended = new ExtendedLogService(config, environment, new AppSettingRepository(TestConfigStore.Create(_temp.Path)), NullLogger<ExtendedLogService>.Instance);
             var trace = new OperationTraceService(config, new JsonlLogService(config, NullLogger<JsonlLogService>.Instance));
-            Vault = new DelineaService(HttpFactory, config, NullLogger<DelineaService>.Instance, _extended, trace, _ => ("fixture-client", "fixture-key"));
+            Vault = new DelineaService(HttpFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, _extended, trace, _ => ("fixture-client", "fixture-key"));
         }
         public void Dispose() { _extended.Dispose(); _temp.Dispose(); }
     }

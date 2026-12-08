@@ -85,7 +85,7 @@ public sealed class SettingsSaveAuditTests : IDisposable
     private ModuleConfigPage ConfigEdited()
     {
         var page = _h.OpenModuleConfig(Module);
-        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "currentConfigState")["DelineaSecretId"] = "4242";
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "currentConfigState")[StoredKey.Secret] = "4242";
         return page;
     }
 

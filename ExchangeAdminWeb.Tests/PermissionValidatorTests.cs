@@ -95,11 +95,6 @@ public sealed class PermissionValidatorTests : IDisposable
             ["Audit:LogRoot"] = Path.Combine(testDir, "logs")
         };
 
-        // aud-a70 (6): a grant the self-grant check clears needs the protected-principal directory-read credential - its
-        // Secret ID here, by the fallback the lookups read, and a stand-in fetch for it on the validator below.
-        if (directoryReadCredential)
-            configData["Security:ProtectedPrincipalDirectoryReadSecretId"] = "4242";
-
         // Retired appsettings source: seeded only by the guard test that proves a value
         // present ONLY under Security:ExcludedUsers is no longer read (retired 2026-07-28).
         if (appsettingsExcludedUsers is not null)
@@ -129,6 +124,14 @@ public sealed class PermissionValidatorTests : IDisposable
             : TestConfigStore.CreateModuleConfig(testDir);
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, moduleConfigRepo, moduleConfigLogger);
 
+        // A grant the self-grant check clears needs the protected-principal directory-read credential: its Secret ID
+        // stored here, and a stand-in fetch for it on the validator below.
+        if (directoryReadCredential)
+        {
+            moduleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
+                new Dictionary<string, string> { [StoredKey.DirectoryRead] = "4242" });
+        }
+
         // Exclusions are read from the MailboxPermissions/ExcludedUsers module config
         // (the only source since the appsettings fallback was retired 2026-07-28).
         if (excludedUsers is not null)
@@ -148,7 +151,7 @@ public sealed class PermissionValidatorTests : IDisposable
         var jsonlLogger = Substitute.For<ILogger<JsonlLogService>>();
         var jsonlLog = new JsonlLogService(config, jsonlLogger);
         var operationTrace = new OperationTraceService(config, jsonlLog);
-        var delineaService = new DelineaService(httpClientFactory, config, delineaLogger, extLog, operationTrace);
+        var delineaService = new DelineaService(httpClientFactory, TestVault.From(config), delineaLogger, extLog, operationTrace);
         var protectedPrincipalLogger = Substitute.For<ILogger<ProtectedPrincipalService>>();
         var protectedPrincipalService = new ProtectedPrincipalService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(testDir), delineaService, protectedPrincipalLogger);
 
@@ -740,7 +743,7 @@ public sealed class PermissionValidatorTests : IDisposable
         _owned.Add(extLog);
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonlLog);
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extLog, trace);
 
         var pp = new ScriptedPpService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(testDir), delinea);
         if (addressOnlyConfig)

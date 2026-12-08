@@ -159,7 +159,7 @@ public sealed class GroupCredentialRefusalTests : IDisposable
             : new ModuleConfigService(new ModuleCatalog(), environment, TestConfigStore.CreateModuleConfig(_dir),
                 NullLogger<ModuleConfigService>.Instance);
         if (configured == NotReturned)
-            moduleConfig.SaveModuleConfig(module, new Dictionary<string, string> { ["DelineaSecretId"] = "4242" });
+            moduleConfig.SaveModuleConfig(module, new Dictionary<string, string> { [StoredKey.Secret] = "4242" });
         return new OfflineLookup(moduleConfig, new OfflineCredentials(_dir, ModuleCredentialLookupTests.Config(_dir), moduleConfig));
     }
 

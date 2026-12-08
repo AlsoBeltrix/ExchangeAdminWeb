@@ -167,7 +167,7 @@ public sealed class SettingsPerRowSaveTests : IDisposable
     private void SeedConfig() =>
         new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(Module, new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = "77",
+            [StoredKey.Secret] = "77",
             ["PreventSelfGrant"] = "true",
             ["ExcludedUsers"] = Cfo,
         });
@@ -184,18 +184,18 @@ public sealed class SettingsPerRowSaveTests : IDisposable
             ["PreventSelfGrant"] = "false",
             ["ExcludedUsers"] = Cfo + ";" + Ceo,
         });
-        ConfigState(page)["DelineaSecretId"] = "4242";
+        ConfigState(page)[StoredKey.Secret] = "4242";
 
         await _h.RunAsync(page, "SaveConfigAsync");
 
         var stored = StoredConfig();
-        Assert.Equal("4242", stored["DelineaSecretId"]);
+        Assert.Equal("4242", stored[StoredKey.Secret]);
         Assert.Equal("false", stored["PreventSelfGrant"]);
         Assert.Equal(Cfo + ";" + Ceo, stored["ExcludedUsers"]);
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("Success", Text(record, "result"));
-        Assert.Equal(new[] { "DelineaSecretId=77" }, Names(record, "removed"));
-        Assert.Equal(new[] { "DelineaSecretId=4242" }, Names(record, "added"));
+        Assert.Equal(new[] { StoredKey.Secret + "=77" }, Names(record, "removed"));
+        Assert.Equal(new[] { StoredKey.Secret + "=4242" }, Names(record, "added"));
     }
 
     [Fact]
@@ -203,17 +203,17 @@ public sealed class SettingsPerRowSaveTests : IDisposable
     {
         SeedConfig();
         var page = _h.OpenModuleConfig(Module);
-        _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "88" });
-        ConfigState(page)["DelineaSecretId"] = "4242";
+        _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { [StoredKey.Secret] = "88" });
+        ConfigState(page)[StoredKey.Secret] = "4242";
         ConfigState(page)["PreventSelfGrant"] = "false";
 
         await _h.RunAsync(page, "SaveConfigAsync");
 
         var stored = StoredConfig();
-        Assert.Equal("88", stored["DelineaSecretId"]);
+        Assert.Equal("88", stored[StoredKey.Secret]);
         Assert.Equal("true", stored["PreventSelfGrant"]);
         AssertOnlyARefusal($"ModuleConfig:{Module}", "ConcurrentChange", Status(page));
-        Assert.Contains("DelineaSecretId", Status(page), StringComparison.Ordinal);
+        Assert.Contains(StoredKey.Secret, Status(page), StringComparison.Ordinal);
         Assert.DoesNotContain("PreventSelfGrant", Status(page), StringComparison.Ordinal);
     }
 
@@ -222,14 +222,14 @@ public sealed class SettingsPerRowSaveTests : IDisposable
     {
         SeedConfig();
         var page = _h.OpenModuleConfig(Module);
-        ConfigState(page)["DelineaSecretId"] = "4242";
+        ConfigState(page)[StoredKey.Secret] = "4242";
         _h.ModuleConfigStore.BeforeWrite = () =>
-            _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "88" });
+            _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { [StoredKey.Secret] = "88" });
 
         await _h.RunAsync(page, "SaveConfigAsync");
 
         Assert.Null(_h.ModuleConfigStore.BeforeWrite);
-        Assert.Equal("88", StoredConfig()["DelineaSecretId"]);
+        Assert.Equal("88", StoredConfig()[StoredKey.Secret]);
         AssertOnlyARefusal($"ModuleConfig:{Module}", "ConcurrentChange", Status(page));
     }
 
@@ -238,15 +238,15 @@ public sealed class SettingsPerRowSaveTests : IDisposable
     {
         SeedConfig();
         var page = _h.OpenModuleConfig(Module);
-        _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "4242" });
-        ConfigState(page)["DelineaSecretId"] = "4242";
+        _h.CreateOtherModuleConfig().UpdateModuleValues(Module, new Dictionary<string, string> { [StoredKey.Secret] = "4242" });
+        ConfigState(page)[StoredKey.Secret] = "4242";
         var token = _h.ModuleConfigStore.GetChangeToken();
 
         await _h.RunAsync(page, "SaveConfigAsync");
 
         Assert.Equal(token, _h.ModuleConfigStore.GetChangeToken());
-        Assert.Equal("4242", StoredConfig()["DelineaSecretId"]);
-        AssertOnlyANoOp($"ModuleConfig:{Module}", "DelineaSecretId");
+        Assert.Equal("4242", StoredConfig()[StoredKey.Secret]);
+        AssertOnlyANoOp($"ModuleConfig:{Module}", StoredKey.Secret);
         Assert.False(SettingsPageHarness.Field<bool>(page, typeof(ModuleConfigPage), "statusIsError"));
     }
 
