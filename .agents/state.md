@@ -1297,7 +1297,13 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   boxes if empty (they could only be entered from a Platform instance, so they probably are), check a module.
   `unverified`: what the shared database holds; the real Platform's answers through the app (never run on
   dev). THEN: triage, the planner's repairs (no further pass), an Opus build, one blind review (Fable), the
-  gates with the page-load check, the merge, the bump.
+  gates with the page-load check, the merge, the bump. THE PLAN'S REVIEW RETURNED (2026-12-08): no CRITICAL,
+  2 HIGH, 4 MEDIUM, 5 LOW; prod found safe through the shared database (`.agents/review/platform-only-vault-
+  plan-samefamily-2026-12-08.md`; triage in `reviewer-comparison.md`, all admitted, the size cut). REPAIRS
+  WITH THE PLANNER. ONE THING IS THE OWNER'S AND IS PUT TO HIM: the vault's addresses and the stored login's
+  name become changeable by anyone with Admin Settings, where today that takes access to the server's files;
+  built with every change audited and mailed to the administrators; the build goes on meanwhile, the merge
+  waits on his answer.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your

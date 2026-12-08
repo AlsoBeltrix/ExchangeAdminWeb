@@ -3382,3 +3382,30 @@ Supervisor's triage (F1's and F2's cited lines read in the scripts; they hold):
 - F5, F6, F7, F9, F10 LOW: taken. F8 is moot: slice 3 (the installer's wording) is dropped - the installer is the
   environment-neutral tool and the ruling is about this owner's deployed copies.
 Repairs by the planner; no further pass (UNREVIEWED).
+
+## The plan for the Platform-only vault (36a05455) - same-family (one Opus agent; the author Fable), 2026-12-08
+
+Verbatim: `.agents/review/platform-only-vault-plan-samefamily-2026-12-08.md`. The Codex harness could not run. No
+CRITICAL; 2 HIGH, 4 MEDIUM, 5 LOW. Found sound: prod through the shared database (saves are upserts of named
+keys, Module Config saves only changed keys, nothing copies between the plain and the Platform keys; removing the
+start-up key remap does not touch prod); nothing at start-up reads a secret; the lock-out path; every secret-ID
+setting covered.
+
+Supervisor's triage (H1's lines read in `Services/DelineaService.cs`: the token request posts the client ID and
+secret to the token address):
+- H1 HIGH (anyone with Admin Settings can now point the vault login - client secret and token - at an address of
+  their choosing, and the name box at any stored login of the pool account; today that takes write access to the
+  server's file): ADMITTED as a real change of who is trusted. REPAIR: every change audited and mailed to the
+  administrators; user-info, query string and fragment refused; said plainly in the Exec summary. WHETHER THAT IS
+  ENOUGH IS THE OWNER'S: put to him.
+- H2 HIGH (the Exec summary omits that the Platform login must already be stored for dev's pool account under the
+  name typed; "In use" would show before any read worked): ADMITTED. The record says it is stored
+  (`Delinea_Platform_Client`, 2026-11-12, unverified on the host).
+- M1 (with the fallback gone, every protection-checked write on dev is refused until both Directory Read boxes
+  are filled; an empty module box refuses): ADMITTED, into the Exec summary.
+- M2 (the tests cover one constructor; a `GetSection("Delinea")` slips the search): ADMITTED, tripwires added.
+- M3 (five hours is not credible): ADMITTED IN PART - the whole-tree wording ban, the comment sweep and the
+  Constitution line are cut; operator-visible text stays (Known Failure Class 5).
+- M4 (on promotion day dev and prod share one vault connection): ADMITTED, into the Exec summary.
+- L1 to L5: taken (L1 held to "audit events are additive only"; L4 to "Later" unless it is new behaviour).
+Repairs by the planner; no further pass (UNREVIEWED).
